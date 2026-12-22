@@ -31,8 +31,4 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace (
-	github.com/zigai/naja => ..
-	github.com/zigai/strata => ../../strata
-	github.com/zigai/strata/bridge/cobra => ../../strata/bridge/cobra
-)
+replace github.com/zigai/naja => ..
