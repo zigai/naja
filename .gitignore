@@ -1,0 +1,10 @@
+naja
+naja.exe
+dist/
+coverage.out
+.DS_Store
+*.test
+*.prof
+coverage/
+
+/bin/

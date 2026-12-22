@@ -1,0 +1,296 @@
+version: "2"
+
+run:
+  timeout: 3m
+
+formatters:
+  enable:
+    - goimports
+    - gofumpt
+    - golines
+  settings:
+    gofumpt:
+      extra:
+        balance-calls: true
+    golines:
+      max-len: 100
+      reformat-tags: false
+    goimports:
+      local-prefixes:
+        - github.com/zigai/naja
+
+linters:
+  enable:
+    - asasalint
+    - asciicheck
+    - bidichk
+    - bodyclose
+    - canonicalheader
+    - containedctx
+    - contextcheck
+    - copyloopvar
+    - dogsled
+    - dupl
+    - dupword
+    - durationcheck
+    - embeddedstructfieldcheck
+    - err113
+    - errcheck
+    - errchkjson
+    - errname
+    - errorlint
+    - exhaustive
+    - exhaustruct_v5
+    - exptostd
+    - fatcontext
+    - gocheckcompilerdirectives
+    - gochecknoinits
+    - gochecksumtype
+    - gocognit
+    - goconst
+    - gocritic
+    - godoclint
+    - godot
+    - gomoddirectives
+    - goprintffuncname
+    - gosec
+    - gosmopolitan
+    - govet
+    - grouper
+    - iface
+    - inamedparam
+    - ineffassign
+    - interfacebloat
+    - iotamixing
+    - lll
+    - loggercheck
+    - maintidx
+    - makezero
+    - mirror
+    - misspell
+    - mnd
+    - modernize
+    - musttag
+    - nakedret
+    - nestif
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - noctx
+    - nolintlint
+    - nonamedreturns
+    - nosprintfhostport
+    - perfsprint
+    - prealloc
+    - predeclared
+    - promlinter
+    - protogetter
+    - reassign
+    - recvcheck
+    - revive
+    - rowserrcheck
+    - sloglint
+    - spancheck
+    - sqlclosecheck
+    - staticcheck
+    - tagalign
+    - tagliatelle
+    - testableexamples
+    - testifylint
+    - thelper
+    - tparallel
+    - unconvert
+    - unparam
+    - unqueryvet
+    - unused
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+    - whitespace
+    - wrapcheck
+    - wsl_v5
+    - zerologlint
+
+  settings:
+    embeddedstructfieldcheck:
+      forbid-mutex: true
+    errcheck:
+      check-type-assertions: true
+    exhaustive:
+      check:
+        - switch
+    gomoddirectives:
+      replace-local: true
+    gochecksumtype:
+      default-signifies-exhaustive: false
+    gocognit:
+      min-complexity: 20
+    goconst:
+      min-occurrences: 16
+    lll:
+      line-length: 120
+      tab-width: 4
+    gocritic:
+      enabled-tags: [diagnostic]
+      settings:
+        captLocal:
+          paramsOnly: false
+        underef:
+          skipRecvDeref: false
+    godoclint:
+      enable:
+        - no-unused-link
+        - require-stdlib-doclink
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+        - shadow
+    mnd:
+      checks:
+        - argument
+        - assign
+      ignored-numbers:
+        - "0"
+        - "1"
+        - "2"
+        - "3"
+        - "4"
+        - "5"
+        - "8"
+        - "10"
+        - "16"
+        - "24"
+        - "32"
+        - "64"
+        - "100"
+        - "128"
+        - "255"
+        - "256"
+        - "0.0"
+        - "0.5"
+        - "1.0"
+        - "2.0"
+        - "100.0"
+        - "0o600"
+        - "0o644"
+        - "0o664"
+        - "0o666"
+        - "0o700"
+        - "0o750"
+        - "0o755"
+        - "0o775"
+        - "0o777"
+        - "0600"
+        - "0644"
+        - "0664"
+        - "0666"
+        - "0700"
+        - "0750"
+        - "0755"
+        - "0775"
+        - "0777"
+      ignored-functions:
+        - "^strconv\\."
+        - "^math\\."
+        - "^fmt\\."
+        - "^strings\\.(SplitN|SplitAfterN|Replace)$"
+        - "^bytes\\.(SplitN|SplitAfterN|Replace)$"
+        - "^os\\.(Mkdir|MkdirAll|OpenFile|WriteFile|Chmod)$"
+        - "^time\\.Date$"
+    misspell:
+      locale: US
+    nakedret:
+      max-func-lines: 5
+    revive:
+      rules:
+        - name: error-naming
+        - name: if-return
+        - name: var-naming
+          arguments: [[], ["GRPC", "IOS"]]
+        - name: context-as-argument
+          arguments:
+            - allow-types-before: "*testing.T,testing.TB,*testing.B,*testing.F"
+        - name: import-shadowing
+        - name: package-naming
+          arguments:
+            - check-extra-bad-name: true
+              user-defined-bad-names: [handlers]
+        - name: package-directory-mismatch
+        - name: filename-format
+          arguments: ["^[a-z0-9][a-z0-9_]*\\.go$"]
+        - name: redundant-import-alias
+        - name: import-alias-naming
+        - name: dot-imports
+        - name: blank-imports
+        - name: error-strings
+        - name: receiver-naming
+        - name: indent-error-flow
+        - name: superfluous-else
+        - name: modifies-parameter
+        - name: enforce-repeated-arg-type-style
+          arguments: ["full"]
+    rowserrcheck:
+      packages:
+        - github.com/jmoiron/sqlx
+    tagliatelle:
+      case:
+        rules:
+          json: snake
+          yaml: snake
+          toml: snake
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -ST1016
+        - -QF1008
+    nolintlint:
+      allow-no-explanation: [gocognit]
+      require-explanation: true
+      require-specific: true
+    thelper:
+      benchmark:
+        begin: false
+    gosec:
+      excludes:
+        - G306 # file perms
+        - G204 # subprocess launched with variable
+        - G301 # directory perms
+        - G302 # file perms
+        - G304 # file path from variable
+    exhaustruct_v5:
+      allow-empty-returns: true
+      ignore-patterns:
+        - "^github\\.com/spf13/cobra\\..+$"
+        - "^github\\.com/spf13/pflag\\..+$"
+        - "^github\\.com/urfave/cli(/v[0-9]+)?\\..+$"
+        - "^github\\.com/zigai/naja/doctor\\..+$"
+        - "^github\\.com/zigai/naja/table\\..+$"
+        - "^github\\.com/zigai/naja/term\\..+$"
+        - "^net/http\\.(Client|Server|Transport)$"
+        - "^net\\.(Dialer|ListenConfig)$"
+        - "^net/url\\.URL$"
+        - "^crypto/tls\\.Config$"
+        - "^log/slog\\.HandlerOptions$"
+        - "^os/exec\\.Cmd$"
+        - "^syscall\\.SysProcAttr$"
+
+  exclusions:
+    warn-unused: false
+    presets: []
+    rules:
+      - path: "main\\.go"
+        linters: [mnd]
+
+      - path: ".*_test\\.go"
+        linters: [gosec, exhaustruct_v5, gocognit, dupl, maintidx, goconst, err113, wrapcheck, mnd]
+
+      - path: "(^|/)[a-z0-9]+test/"
+        linters: [exhaustruct_v5]
+      - path: "(?:(^|/)(node_modules|third_party|forks|vendor|testdata|fixtures|__fixtures__|snapshots|__snapshots__|__image_snapshots__|golden|corpus|fuzz_corpus|baselines|generated|\\.tmp|\\.stryker-tmp|\\.cache)(/|$))"
+        linters: [whitespace]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
