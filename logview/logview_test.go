@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -991,6 +993,96 @@ func TestJournalFollowAndHistoryCancelWithOpenStream(t *testing.T) {
 				t.Fatal("JournalSource.Show hung after context cancellation with open stream")
 			}
 		})
+	}
+}
+
+type brokenPipeWriter struct {
+	remaining int
+}
+
+func (w *brokenPipeWriter) Write(p []byte) (int, error) {
+	if w.remaining == 0 {
+		return 0, syscall.EPIPE
+	}
+
+	w.remaining--
+
+	return len(p), nil
+}
+
+func TestJournalFollowStopsRunnerOnWriteError(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		lines  int
+		writes int
+	}{
+		{name: "follow_zero_lines", lines: 0, writes: 0},
+		{name: "follow_after_history", lines: 5, writes: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			src := logview.JournalSource{
+				Runner: func(ctx context.Context, args []string) (io.ReadCloser, func() error, error) {
+					stdout := io.NopCloser(strings.NewReader(`{"MESSAGE":"hello"}` + "\n"))
+					if !slices.Contains(args, "--follow") {
+						return stdout, func() error { return nil }, nil
+					}
+
+					// An idle `journalctl --follow` exits only once its context is canceled.
+					return stdout, func() error {
+						<-ctx.Done()
+						return ctx.Err()
+					}, nil
+				},
+			}
+
+			done := make(chan error, 1)
+
+			go func() {
+				done <- src.Show(
+					t.Context(),
+					&brokenPipeWriter{remaining: tc.writes},
+					logview.ViewOptions{Watch: true, Lines: tc.lines},
+				)
+			}()
+
+			select {
+			case err := <-done:
+				if !errors.Is(err, syscall.EPIPE) {
+					t.Fatalf("Show error = %v, want EPIPE", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("JournalSource.Show hung after output write error")
+			}
+		})
+	}
+}
+
+func TestJournalFollowReturnsWaitErrorAfterEOF(t *testing.T) {
+	t.Parallel()
+
+	errExit := errors.New("exit status 1")
+	src := logview.JournalSource{
+		Runner: func(ctx context.Context, _ []string) (io.ReadCloser, func() error, error) {
+			return io.NopCloser(strings.NewReader("")), func() error {
+				// Like the default runner, a canceled context hides the exit error.
+				if ctx.Err() == nil {
+					return errExit
+				}
+
+				return nil
+			}, nil
+		},
+	}
+
+	err := src.Show(t.Context(), io.Discard, logview.ViewOptions{Watch: true, Lines: 0})
+	if !errors.Is(err, errExit) {
+		t.Fatalf("Show error = %v, want %v", err, errExit)
 	}
 }
 

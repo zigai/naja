@@ -47,10 +47,12 @@ type Options struct {
 	Now            func() time.Time
 }
 
-// RotatingWriter is a multi-process-safe io.WriteCloser for diagnostic JSONL files. It creates
+// RotatingWriter is a multi-process-safe [io.WriteCloser] for diagnostic JSONL files. It creates
 // files with 0600 permissions, coordinates rotation via advisory file locks, detects external
 // rotation or in-place truncation (such as `logs clear`), and rotates numbered backups (<path>.1..N)
 // compatible with [logview.DiscoverRotatedBackups].
+//
+//exhaustruct:optional
 type RotatingWriter struct {
 	mu           sync.Mutex
 	path         string
@@ -227,30 +229,35 @@ func (w *RotatingWriter) ensureOpenLocked() error {
 }
 
 func (w *RotatingWriter) reopenIfReplacedLocked(lockedFile **os.File) error {
-	pathInfo, err := os.Stat(w.path)
-	if err == nil && w.info != nil && os.SameFile(w.info, pathInfo) {
-		return nil
+	// The path can be rotated again while we wait for the reopened file lock.
+	for {
+		pathInfo, err := os.Stat(w.path)
+		if err == nil && w.info != nil && os.SameFile(w.info, pathInfo) {
+			return nil
+		}
+
+		if *lockedFile != nil {
+			unlockFile(*lockedFile)
+			_ = (*lockedFile).Close()
+			*lockedFile = nil
+			w.file = nil
+			w.info = nil
+		}
+
+		if err := w.openActiveLocked(); err != nil {
+			return err
+		}
+
+		if err := lockFile(w.file); err != nil {
+			_ = w.file.Close()
+			w.file = nil
+			w.info = nil
+
+			return fmt.Errorf("relock log file %s: %w", w.path, err)
+		}
+
+		*lockedFile = w.file
 	}
-
-	if *lockedFile != nil {
-		unlockFile(*lockedFile)
-		_ = (*lockedFile).Close()
-		*lockedFile = nil
-		w.file = nil
-		w.info = nil
-	}
-
-	if err := w.openActiveLocked(); err != nil {
-		return err
-	}
-
-	if err := lockFile(w.file); err != nil {
-		return fmt.Errorf("relock log file %s: %w", w.path, err)
-	}
-
-	*lockedFile = w.file
-
-	return nil
 }
 
 func (w *RotatingWriter) openActiveLocked() error {
@@ -320,6 +327,10 @@ func (w *RotatingWriter) rotateLocked(lockedFile **os.File) error {
 	}
 
 	if err := lockFile(w.file); err != nil {
+		_ = w.file.Close()
+		w.file = nil
+		w.info = nil
+
 		if prev != nil {
 			unlockFile(prev)
 			_ = prev.Close()
@@ -336,7 +347,8 @@ func (w *RotatingWriter) rotateLocked(lockedFile **os.File) error {
 
 	*lockedFile = w.file
 
-	return nil
+	// Another writer may have locked and rotated the new file before we did.
+	return w.reopenIfReplacedLocked(lockedFile)
 }
 
 func (w *RotatingWriter) reportWriteError(err error) {

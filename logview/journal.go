@@ -324,16 +324,15 @@ func collectJournalLines(
 		lineNum++
 
 		rec, cursor, ok := processJournalLine(res.data, res.tooLong, lineNum, maxBytes, opts.Warn)
-		if ok {
-			lastCursor = updateJournalCursor(lastCursor, cursor, reverseMode)
+		lastCursor = updateJournalCursor(lastCursor, cursor, reverseMode)
 
-			if opts.Filter.Matches(rec) {
-				records = append(records, rec)
-				if reverseMode && len(records) >= opts.Lines {
-					cancel()
-					return records, lastCursor, nil
-				}
-			}
+		if ok && opts.Filter.Matches(rec) {
+			records = append(records, rec)
+		}
+
+		if reverseMode && len(records) >= opts.Lines {
+			cancel()
+			return records, lastCursor, nil
 		}
 
 		if isEOF {
@@ -353,17 +352,24 @@ func streamJournalFollow(
 	if ctx.Err() != nil {
 		// Cancellation before follow starts is a clean no-op; the Show cancellation
 		// test TestJournalFollowAndHistoryCancelWithOpenStream requires nil.
-		//nolint:nilerr // reason: canceled follow start is a clean no-op.
 		return nil
 	}
 
-	stdout, waitFn, err := runner(ctx, args)
+	streamCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	stdout, waitFn, err := runner(streamCtx, args)
 	if err != nil {
 		return err
 	}
 
-	cleanup := closeOnCancel(ctx, stdout)
-	readErr := drainJournalFollow(ctx, w, stdout, opts, maxBytes)
+	cleanup := closeOnCancel(streamCtx, stdout)
+
+	readErr := drainJournalFollow(streamCtx, w, stdout, opts, maxBytes)
+	if readErr != nil {
+		// An idle `journalctl --follow` does not exit just because its stdout is closed.
+		cancel()
+	}
 
 	cleanup()
 
@@ -376,7 +382,6 @@ func streamJournalFollow(
 	if ctx.Err() != nil {
 		// Cancellation kills the followed process; waitFn's exit error is expected
 		// and the Show cancellation test expects nil after cleanup.
-		//nolint:nilerr // reason: canceled follow wait error is expected.
 		return nil
 	}
 
