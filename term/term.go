@@ -507,7 +507,8 @@ func EscapeBidiJSON(data []byte) []byte {
 }
 
 // NormalizeNilSlices returns a JSON-equivalent value with nil slices (top-level or nested inside
-// maps, slices, and structs) converted to empty [] slices so JSON output never emits null arrays.
+// maps, slices, arrays, and structs) converted to empty [] slices so JSON output never emits null
+// arrays.
 func NormalizeNilSlices(v any) any {
 	if v == nil {
 		return nil
@@ -592,6 +593,8 @@ func normalizeReflectValue(rv reflect.Value) (reflect.Value, bool) {
 		}
 
 		return out, true
+	case reflect.Array:
+		return normalizeReflectArray(rv)
 	case reflect.Map:
 		if rv.IsNil() {
 			return rv, false
@@ -642,6 +645,34 @@ func normalizeReflectValue(rv reflect.Value) (reflect.Value, bool) {
 	default:
 		return rv, false
 	}
+}
+
+func normalizeReflectArray(rv reflect.Value) (reflect.Value, bool) {
+	if rv.Type().Elem().Kind() == reflect.Uint8 {
+		return rv, false
+	}
+
+	var out reflect.Value
+
+	for i := range rv.Len() {
+		elem, changed := normalizeReflectValue(rv.Index(i))
+		if !changed {
+			continue
+		}
+
+		if !out.IsValid() {
+			out = reflect.New(rv.Type()).Elem()
+			out.Set(rv)
+		}
+
+		out.Index(i).Set(elem)
+	}
+
+	if !out.IsValid() {
+		return rv, false
+	}
+
+	return out, true
 }
 
 // OpenInput opens path for reading, mapping "-" to stdin without closing stdin on Close.
@@ -815,16 +846,16 @@ func confirmPrompt(
 			return false, cancelErr
 		}
 
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return false, fmt.Errorf("read confirmation: %w", readErr)
+		}
+
 		if confirmed, decided := parseConfirmAnswer(line); decided {
 			return confirmed, nil
 		}
 
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) {
-				return false, nil
-			}
-
-			return false, fmt.Errorf("read confirmation: %w", readErr)
+		if errors.Is(readErr, io.EOF) {
+			return false, nil
 		}
 
 		if _, err := fmt.Fprintln(out, "Please answer yes or no."); err != nil {

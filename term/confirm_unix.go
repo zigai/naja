@@ -85,8 +85,14 @@ func readLinePollUnix(ctx context.Context, fd int) (string, error, bool, error) 
 			continue
 		}
 
-		if fds[1].Revents&(unix.POLLIN|unix.POLLHUP|unix.POLLERR) != 0 || ctx.Err() != nil {
+		wakeEvents := fds[1].Revents & (unix.POLLIN | unix.POLLHUP | unix.POLLERR | unix.POLLNVAL)
+		if wakeEvents != 0 || ctx.Err() != nil {
 			return "", nil, true, fmt.Errorf("confirm canceled: %w", ctx.Err())
+		}
+
+		// A closed descriptor reports only POLLNVAL, immediately and on every later poll.
+		if fds[0].Revents&unix.POLLNVAL != 0 {
+			return line.String(), syscall.EBADF, false, nil
 		}
 
 		if fds[0].Revents&(unix.POLLIN|unix.POLLHUP|unix.POLLERR) == 0 {

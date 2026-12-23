@@ -18,6 +18,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -59,6 +60,90 @@ func openTestPTY(t *testing.T) (*os.File, *os.File, func()) {
 	return ptmx, pts, func() {
 		_ = pts.Close()
 		_ = ptmx.Close()
+	}
+}
+
+type rawFDReader int
+
+func (r rawFDReader) Fd() uintptr { return uintptr(r) }
+
+func (r rawFDReader) Read(p []byte) (int, error) { return unix.Read(int(r), p) }
+
+type signalWriter chan struct{}
+
+func (w signalWriter) Write(p []byte) (int, error) {
+	close(w)
+
+	return len(p), nil
+}
+
+func TestConfirmContextClosedDescriptorReturnsEBADF(t *testing.T) {
+	t.Parallel()
+
+	ptmx, pts, cleanup := openTestPTY(t)
+	defer cleanup()
+
+	// A high descriptor number cannot be reused by the wakeup pipe or parallel tests.
+	fd, err := unix.FcntlInt(pts.Fd(), unix.F_DUPFD_CLOEXEC, 512)
+	if err != nil {
+		t.Fatalf("dup PTY slave: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	prompted := make(signalWriter)
+	errCh := make(chan error, 1)
+
+	go func() {
+		_, confirmErr := ConfirmContext(ctx, rawFDReader(fd), prompted, "Proceed?", false)
+		errCh <- confirmErr
+	}()
+
+	<-prompted
+
+	if err := unix.Close(fd); err != nil {
+		t.Fatalf("close descriptor: %v", err)
+	}
+
+	// Input on the PTY wakes a poll that was already blocked before the close.
+	if _, err := ptmx.WriteString("\n"); err != nil {
+		t.Fatalf("write PTY: %v", err)
+	}
+
+	if err := <-errCh; !errors.Is(err, syscall.EBADF) {
+		t.Fatalf("ConfirmContext error = %v, want EBADF", err)
+	}
+}
+
+func TestConfirmPromptReadErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		input   io.Reader
+		want    bool
+		wantErr error
+	}{
+		{name: "eof", input: strings.NewReader("")},
+		{name: "eof after y", input: strings.NewReader("y"), want: true},
+		{name: "failed read", input: iotest.ErrReader(syscall.EIO), wantErr: syscall.EIO},
+		{
+			name:    "failed read after y",
+			input:   io.MultiReader(strings.NewReader("y"), iotest.ErrReader(syscall.EIO)),
+			wantErr: syscall.EIO,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := confirmPrompt(t.Context(), tc.input, nil, "Proceed?", false, true)
+			if got != tc.want || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("confirmPrompt = (%v, %v), want (%v, %v)", got, err, tc.want, tc.wantErr)
+			}
+		})
 	}
 }
 

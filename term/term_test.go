@@ -332,6 +332,16 @@ func TestWriteJSONJSONSliceAndJSONLine(t *testing.T) {
 	if !strings.Contains(normBuf.String(), `"items": []`) {
 		t.Fatalf("expected empty array for nested nil slice, got %q", normBuf.String())
 	}
+
+	var arrayBuf bytes.Buffer
+	if err := WriteJSONNormalized(&arrayBuf, [2][]string{nil, {"a"}}); err != nil {
+		t.Fatalf("WriteJSONNormalized(array) error = %v", err)
+	}
+
+	wantArray := "[\n  [],\n  [\n    \"a\"\n  ]\n]\n"
+	if arrayBuf.String() != wantArray {
+		t.Fatalf("WriteJSONNormalized(array) = %q, want %q", arrayBuf.String(), wantArray)
+	}
 }
 
 func TestOpenInputCreateOutputAndAtomicWriteFile(t *testing.T) {
