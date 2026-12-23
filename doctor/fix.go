@@ -66,22 +66,48 @@ func RunFixes(ctx context.Context, r *Report, specs []FixSpec, opts FixOptions) 
 	}
 
 	if opts.RecheckSkipped != nil && len(repaired) > 0 {
-		for i := range r.Checks {
-			c := r.Checks[i]
-			if c.Status != StatusSkip || c.Needs == "" || !repaired[c.Needs] {
-				continue
-			}
-
-			if updated, ok := opts.RecheckSkipped(ctx, c); ok {
-				r.Checks[i] = updated
-				if updated.Status != StatusFail && updated.Status != StatusSkip {
-					repaired[c.ID] = true
-				}
-			}
-		}
+		recheckSkippedChecks(ctx, r.Checks, repaired, opts.RecheckSkipped)
 	}
 
 	return nil
+}
+
+func recheckSkippedChecks(
+	ctx context.Context,
+	checks []Check,
+	repaired map[string]bool,
+	recheck func(ctx context.Context, check Check) (Check, bool),
+) {
+	lastAttemptedNeed := make([]string, len(checks))
+
+	// Checks are ordered by group, so a dependent can precede its prerequisite.
+	for range len(checks) {
+		progress := false
+
+		for i, c := range checks {
+			if c.Status != StatusSkip || c.Needs == "" || !repaired[c.Needs] ||
+				lastAttemptedNeed[i] == c.Needs {
+				continue
+			}
+
+			lastAttemptedNeed[i] = c.Needs
+
+			updated, ok := recheck(ctx, c)
+			if !ok {
+				continue
+			}
+
+			checks[i] = updated
+			if updated.Status != StatusFail && updated.Status != StatusSkip && !repaired[c.ID] {
+				repaired[c.ID] = true
+				progress = true
+			}
+		}
+
+		if !progress {
+			return
+		}
+	}
 }
 
 func indexFixSpecs(specs []FixSpec) map[string]FixSpec {

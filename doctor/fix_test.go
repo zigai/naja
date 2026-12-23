@@ -221,3 +221,78 @@ func TestRunFixesStderrProgressSanitizedAndContextCanceled(t *testing.T) {
 		}
 	})
 }
+
+func TestRunFixesRechecksSkippedChecksTransitively(t *testing.T) {
+	t.Parallel()
+
+	// Dependents sort ahead of their prerequisites, as canonical group order can do.
+	r := doctor.Report{
+		Checks: []doctor.Check{
+			{ID: "config.validate", Status: doctor.StatusSkip, Needs: "state.schema"},
+			{ID: "state.schema", Status: doctor.StatusSkip, Needs: "state.dir"},
+			{
+				ID:     "state.dir",
+				Status: doctor.StatusFail,
+				Fix:    &doctor.Fix{Command: "mkdir state", Automatic: true},
+			},
+		},
+	}
+
+	err := doctor.RunFixes(t.Context(), &r, []doctor.FixSpec{{
+		ID:    "state.dir",
+		Apply: func(context.Context) error { return nil },
+	}}, doctor.FixOptions{
+		Quiet: true,
+		RecheckSkipped: func(_ context.Context, c doctor.Check) (doctor.Check, bool) {
+			return doctor.Check{ID: c.ID, Status: doctor.StatusOK}, true
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunFixes error = %v", err)
+	}
+
+	for _, c := range r.Checks[:2] {
+		if c.Status != doctor.StatusOK {
+			t.Errorf("%s status = %v, want ok", c.ID, c.Status)
+		}
+	}
+}
+
+func TestRunFixesRechecksStillSkippedCheckOnce(t *testing.T) {
+	t.Parallel()
+
+	r := doctor.Report{
+		Checks: []doctor.Check{
+			{ID: "net.api", Status: doctor.StatusSkip, Needs: "state.dir"},
+			{ID: "state.schema", Status: doctor.StatusSkip, Needs: "state.dir"},
+			{
+				ID:     "state.dir",
+				Status: doctor.StatusFail,
+				Fix:    &doctor.Fix{Command: "mkdir state", Automatic: true},
+			},
+		},
+	}
+	calls := make(map[string]int)
+
+	err := doctor.RunFixes(t.Context(), &r, []doctor.FixSpec{{
+		ID:    "state.dir",
+		Apply: func(context.Context) error { return nil },
+	}}, doctor.FixOptions{
+		Quiet: true,
+		RecheckSkipped: func(_ context.Context, c doctor.Check) (doctor.Check, bool) {
+			calls[c.ID]++
+			if c.ID == "state.schema" {
+				c.Status = doctor.StatusOK
+			}
+
+			return c, true
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunFixes error = %v", err)
+	}
+
+	if calls["net.api"] != 1 || calls["state.schema"] != 1 {
+		t.Fatalf("recheck calls = %v, want one per skipped check", calls)
+	}
+}

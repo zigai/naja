@@ -3,6 +3,7 @@ package table
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -282,10 +283,10 @@ func (t *Table) computeWidths(maxWidth int) []int {
 	expandWidthsForRow(widths, t.opts.SummaryRow)
 
 	if maxWidth > 0 && !t.opts.NoTruncate {
-		shrinkFlexible(widths, t.columns, t.opts.Gap, maxWidth, t.opts.Full, false)
+		t.shrinkFlexible(widths, maxWidth, false)
 
 		if t.opts.CardFallback && sumWidths(widths, t.opts.Gap) > maxWidth {
-			shrinkFlexible(widths, t.columns, t.opts.Gap, maxWidth, t.opts.Full, true)
+			t.shrinkFlexible(widths, maxWidth, true)
 		}
 	}
 
@@ -354,23 +355,16 @@ func (t *Table) renderVertical(b *strings.Builder) {
 	}
 }
 
-func shrinkFlexible(
-	widths []int,
-	columns []Column,
-	gap int,
-	maxWidth int,
-	fullWrap bool,
-	forceMinOne bool,
-) {
-	excess := sumWidths(widths, gap) - maxWidth
+func (t *Table) shrinkFlexible(widths []int, maxWidth int, forceMinOne bool) {
+	excess := sumWidths(widths, t.opts.Gap) - maxWidth
 	if excess <= 0 {
 		return
 	}
 
-	mins := computeMinWidths(widths, columns, fullWrap, forceMinOne)
+	mins := t.computeMinWidths(widths, forceMinOne)
 
 	for excess > 0 {
-		bestIdx := pickShrinkColumn(widths, mins, columns, fullWrap)
+		bestIdx := pickShrinkColumn(widths, mins, t.columns, t.opts.Full)
 		if bestIdx == -1 {
 			break
 		}
@@ -384,10 +378,10 @@ func isFlexColumn(col Column, fullWrap bool) bool {
 	return col.Truncate || col.Wrap || fullWrap
 }
 
-func computeMinWidths(widths []int, columns []Column, fullWrap bool, forceMinOne bool) []int {
-	mins := make([]int, len(columns))
-	for i, col := range columns {
-		if !isFlexColumn(col, fullWrap) {
+func (t *Table) computeMinWidths(widths []int, forceMinOne bool) []int {
+	mins := make([]int, len(t.columns))
+	for i, col := range t.columns {
+		if !isFlexColumn(col, t.opts.Full) {
 			mins[i] = widths[i]
 			continue
 		}
@@ -399,10 +393,47 @@ func computeMinWidths(widths []int, columns []Column, fullWrap bool, forceMinOne
 			minW = defaultMinWidth
 		}
 
+		// Wrapping cannot split a 2-cell glyph into a 1-cell column.
+		if minW < 2 && (col.Wrap || t.opts.Full) && t.hasWideGlyph(i) {
+			minW = 2
+		}
+
 		mins[i] = min(minW, widths[i])
 	}
 
 	return mins
+}
+
+func (t *Table) hasWideGlyph(colIdx int) bool {
+	if hasWideCluster(t.columns[colIdx].Header) {
+		return true
+	}
+
+	if colIdx < len(t.opts.SummaryRow) && hasWideCluster(t.opts.SummaryRow[colIdx]) {
+		return true
+	}
+
+	return slices.ContainsFunc(t.rows, func(row []string) bool {
+		return hasWideCluster(row[colIdx])
+	})
+}
+
+func hasWideCluster(s string) bool {
+	for i := 0; i < len(s); {
+		if s[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
+
+		cluster, width := ansi.FirstGraphemeCluster(s[i:], ansi.GraphemeWidth)
+		if width > 1 {
+			return true
+		}
+
+		i += len(cluster)
+	}
+
+	return false
 }
 
 func pickShrinkColumn(widths []int, mins []int, columns []Column, fullWrap bool) int {

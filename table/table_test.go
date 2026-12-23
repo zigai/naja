@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/zigai/naja/table"
 )
 
@@ -415,6 +417,48 @@ func TestTableFullWrapMultiLineAndNoSurpriseCards(t *testing.T) {
 	if !strings.Contains(noCardBuf.String(), "─") {
 		t.Fatalf("expected tabular output when CardFallback is false:\n%s", noCardBuf.String())
 	}
+}
+
+func TestTableWrappedWideGlyphsRespectMaxWidth(t *testing.T) {
+	t.Parallel()
+
+	render := func(t *testing.T, opts table.Options) string {
+		t.Helper()
+
+		tbl := table.New([]table.Column{
+			{Header: "id"},
+			{Header: "t", MinWidth: 1, ShrinkPriority: 10},
+		}, &opts)
+		tbl.AddRow("0123456789abcdef", "日本語テスト") //nolint:gosmopolitan // wide-character CJK fixture
+
+		var buf bytes.Buffer
+		if err := tbl.Render(&buf); err != nil {
+			t.Fatalf("Render error = %v", err)
+		}
+
+		return buf.String()
+	}
+
+	t.Run("other columns absorb the excess", func(t *testing.T) {
+		t.Parallel()
+
+		out := render(t, table.Options{MaxWidth: 19, Full: true})
+		for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
+			if width := ansi.StringWidth(line); width > 19 {
+				t.Errorf("line width = %d, want <= 19: %q", width, line)
+			}
+		}
+	})
+
+	t.Run("falls back to cards when a glyph cannot fit", func(t *testing.T) {
+		t.Parallel()
+
+		// id at 1 and a gap of 2 leave only one cell for the 2-cell glyphs.
+		out := render(t, table.Options{MaxWidth: 4, Full: true, CardFallback: true})
+		if !strings.HasPrefix(out, "id: ") {
+			t.Fatalf("expected vertical cards:\n%s", out)
+		}
+	})
 }
 
 type ttyCaptureWriter struct {
