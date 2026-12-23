@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/zigai/naja/term"
 )
@@ -31,7 +32,14 @@ func BindVersion(root *cobra.Command, info term.VersionInfo) {
 	if existing := root.Flags().Lookup("version"); existing == nil {
 		root.Flags().BoolP("version", "V", false, "Print version")
 	} else {
-		existing.Shorthand = "V"
+		rewriteShorthands(root, func(f *pflag.Flag) string {
+			if f == existing {
+				return "V"
+			}
+
+			return f.Shorthand
+		})
+
 		existing.Usage = "Print version"
 	}
 }

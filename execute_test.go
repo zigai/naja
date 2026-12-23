@@ -369,6 +369,41 @@ func TestExecuteFormatFlagAndPreSubcommandJSONDetection(t *testing.T) {
 	})
 }
 
+func TestExecuteVersionJSONAcceptsBoolForms(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		args     []string
+		wantJSON bool
+	}{
+		{args: []string{"--version", "--json=1"}, wantJSON: true},
+		{args: []string{"--version", "--json=TRUE"}, wantJSON: true},
+		{args: []string{"--version", "--json", "--json=0"}, wantJSON: false},
+		{args: []string{"--version", "--json", "--json=FALSE"}, wantJSON: false},
+	}
+
+	for _, tc := range cases {
+		root := &cobra.Command{Use: "app", Short: "Demo CLI", RunE: noopRunE}
+		root.Flags().Bool("json", false, "Emit JSON")
+		naja.BindVersion(root, term.VersionInfo{Version: "1.0.0"})
+		naja.Apply(root)
+
+		var stdout, stderr bytes.Buffer
+
+		code := naja.ExecuteWithIO(
+			t.Context(),
+			root,
+			strings.NewReader(""),
+			&stdout,
+			&stderr,
+			naja.WithArgs(tc.args),
+		)
+		if code != naja.ExitOK || json.Valid(stdout.Bytes()) != tc.wantJSON {
+			t.Errorf("%v = (%d, %q, %q)", tc.args, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
 func TestExecuteDomainErrorExits1WithoutUsage(t *testing.T) {
 	t.Parallel()
 

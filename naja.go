@@ -332,6 +332,8 @@ func BindCompletionFlag(root *cobra.Command) *pflag.Flag {
 		return nil
 	}
 
+	skipPersistentPreRunOnCompletion(root)
+
 	origRun := root.Run
 	origRunE := root.RunE
 	root.Run = nil
@@ -353,6 +355,33 @@ func BindCompletionFlag(root *cobra.Command) *pflag.Flag {
 	}
 
 	return flag
+}
+
+func skipPersistentPreRunOnCompletion(root *cobra.Command) {
+	origPreRun := root.PersistentPreRun
+	origPreRunE := root.PersistentPreRunE
+
+	if origPreRun == nil && origPreRunE == nil {
+		return
+	}
+
+	root.PersistentPreRun = nil
+	root.PersistentPreRunE = func(c *cobra.Command, args []string) error {
+		// Subcommands inherit this hook and must still run it.
+		if c == root && c.Flags().Changed("completion") {
+			return nil
+		}
+
+		if origPreRun != nil {
+			origPreRun(c, args)
+		}
+
+		if origPreRunE != nil {
+			return origPreRunE(c, args)
+		}
+
+		return nil
+	}
 }
 
 func writeShellCompletion(root *cobra.Command, shell string) error {
@@ -652,12 +681,12 @@ func yieldCollidingPersistentShorthands(cmd *cobra.Command) {
 		return
 	}
 
-	claimed := make(map[string]bool)
+	claimed := make(map[string]*pflag.Flag)
 
 	for parent := cmd.Parent(); parent != nil; parent = parent.Parent() {
 		parent.PersistentFlags().VisitAll(func(f *pflag.Flag) {
 			if f.Shorthand != "" {
-				claimed[f.Shorthand] = true
+				claimed[f.Shorthand] = f
 			}
 		})
 	}
@@ -666,11 +695,60 @@ func yieldCollidingPersistentShorthands(cmd *cobra.Command) {
 		return
 	}
 
-	cmd.Flags().VisitAll(func(f *pflag.Flag) {
-		if f.Shorthand != "" && claimed[f.Shorthand] {
-			f.Shorthand = ""
+	rewriteShorthands(cmd, func(f *pflag.Flag) string {
+		// Once cobra has merged them, cmd.Flags() also holds the parents' own flags.
+		if owner := claimed[f.Shorthand]; owner != nil && owner != f {
+			return ""
 		}
+
+		return f.Shorthand
 	})
+}
+
+func rewriteShorthands(cmd *cobra.Command, shorthand func(*pflag.Flag) string) {
+	// pflag indexes shorthands only when a flag is added, so assigning Flag.Shorthand in place
+	// leaves the old letter registered and the new one unknown.
+	changed := false
+	detect := func(f *pflag.Flag) {
+		changed = changed || shorthand(f) != f.Shorthand
+	}
+
+	local := cmd.Flags()
+	persistent := cmd.PersistentFlags()
+
+	local.VisitAll(detect)
+	persistent.VisitAll(detect)
+
+	if !changed {
+		return
+	}
+
+	// ResetFlags also drops cobra's cached flag sets, and the persistent flags with them.
+	cmd.ResetFlags()
+	moveFlags(cmd.Flags(), local, shorthand)
+	moveFlags(cmd.PersistentFlags(), persistent, shorthand)
+}
+
+func moveFlags(dst *pflag.FlagSet, src *pflag.FlagSet, shorthand func(*pflag.Flag) string) {
+	dst.Usage = src.Usage
+	dst.ParseErrorsAllowlist = src.ParseErrorsAllowlist
+	dst.SetNormalizeFunc(src.GetNormalizeFunc())
+
+	// pflag has no getter for this setting.
+	if field := reflect.ValueOf(src).Elem().FieldByName("interspersed"); field.IsValid() &&
+		field.Kind() == reflect.Bool {
+		dst.SetInterspersed(field.Bool())
+	}
+
+	sortFlags := src.SortFlags
+	src.SortFlags = false // visit in declaration order
+
+	src.VisitAll(func(f *pflag.Flag) {
+		f.Shorthand = shorthand(f)
+		dst.AddFlag(f)
+	})
+
+	dst.SortFlags = sortFlags
 }
 
 func normalizeBuiltins(root *cobra.Command) {
@@ -692,7 +770,14 @@ func freeHelpFlag(cmd *cobra.Command) {
 		return
 	}
 
-	existing.Shorthand = ""
+	rewriteShorthands(cmd, func(f *pflag.Flag) string {
+		if f == existing {
+			return ""
+		}
+
+		return f.Shorthand
+	})
+
 	if existing.Usage == "" || hasPrefixFold(existing.Usage, "help for ") {
 		existing.Usage = helpFlagDescription
 	}

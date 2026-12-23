@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -1008,6 +1009,152 @@ func TestVersionJSONDirtyCompletionFlagAndComposeArgs(t *testing.T) {
 			)
 		}
 	})
+}
+
+func TestYieldedShorthandResolvesToPersistentFlag(t *testing.T) {
+	t.Parallel()
+
+	var (
+		config, component, since string
+		args                     []string
+	)
+
+	root := &cobra.Command{Use: "app", Short: "Demo CLI"}
+	root.PersistentFlags().StringVarP(&config, "config", "c", "", "Config file")
+
+	logs := &cobra.Command{
+		Use:         "logs",
+		Short:       "Show logs",
+		Annotations: map[string]string{"naja.yield_persistent_shorthands": "true"},
+		RunE: func(_ *cobra.Command, got []string) error {
+			args = got
+			return nil
+		},
+	}
+	logs.Flags().StringVarP(&component, "component", "c", "", "Component")
+	logs.Flags().SetInterspersed(false)
+	logs.PersistentFlags().StringVar(&since, "since", "", "Start time")
+	root.AddCommand(logs)
+	naja.Apply(root)
+
+	var stdout, stderr bytes.Buffer
+
+	code := naja.ExecuteWithIO(
+		t.Context(),
+		root,
+		strings.NewReader(""),
+		&stdout,
+		&stderr,
+		naja.WithArgs([]string{
+			"logs", "-c", "custom.yaml", "--component", "api", "--since", "1h", "tail", "--raw",
+		}),
+	)
+	if code != naja.ExitOK {
+		t.Fatalf("exit = %d, want 0 (stderr=%q)", code, stderr.String())
+	}
+
+	if config != "custom.yaml" || component != "api" || since != "1h" {
+		t.Fatalf("config=%q component=%q since=%q", config, component, since)
+	}
+
+	if !slices.Equal(args, []string{"tail", "--raw"}) {
+		t.Fatalf("args = %v, want [tail --raw]", args)
+	}
+}
+
+func TestCobraDefaultFlagsReleaseShorthands(t *testing.T) {
+	t.Parallel()
+
+	t.Run("help initialized before Apply frees -h", func(t *testing.T) {
+		t.Parallel()
+
+		var host string
+
+		root := &cobra.Command{Use: "app", Short: "Demo CLI", RunE: noopRunE}
+		root.InitDefaultHelpFlag()
+		naja.Apply(root)
+		root.Flags().StringVarP(&host, "host", "h", "", "Target host")
+
+		var stdout, stderr bytes.Buffer
+
+		code := naja.ExecuteWithIO(
+			t.Context(),
+			root,
+			strings.NewReader(""),
+			&stdout,
+			&stderr,
+			naja.WithArgs([]string{"-h", "example.com"}),
+		)
+		if code != naja.ExitOK || host != "example.com" {
+			t.Fatalf("exit = %d host = %q (stderr=%q)", code, host, stderr.String())
+		}
+	})
+
+	t.Run("version initialized before BindVersion moves to -V", func(t *testing.T) {
+		t.Parallel()
+
+		var verbose bool
+
+		root := &cobra.Command{Use: "app", Short: "Demo CLI", Version: "dev", RunE: noopRunE}
+		root.InitDefaultVersionFlag()
+		naja.BindVersion(root, term.VersionInfo{Version: "1.4.2"})
+		root.Flags().BoolVarP(&verbose, "verbose", "v", false, "Enable verbose output")
+		naja.Apply(root)
+
+		var stdout, stderr bytes.Buffer
+
+		code := naja.ExecuteWithIO(
+			t.Context(),
+			root,
+			strings.NewReader(""),
+			&stdout,
+			&stderr,
+			naja.WithArgs([]string{"-V"}),
+		)
+		if code != naja.ExitOK || !strings.HasPrefix(stdout.String(), "app 1.4.2") {
+			t.Fatalf("-V = (%d, %q, %q)", code, stdout.String(), stderr.String())
+		}
+	})
+}
+
+func TestCompletionFlagSkipsPersistentPreRun(t *testing.T) {
+	t.Parallel()
+
+	errConfig := errors.New("load config")
+
+	execute := func(args ...string) (int, string, string) {
+		root := &cobra.Command{
+			Use:               "app",
+			Short:             "Demo CLI",
+			PersistentPreRunE: func(_ *cobra.Command, _ []string) error { return errConfig },
+			RunE:              noopRunE,
+		}
+		naja.BindCompletionFlag(root)
+		naja.Apply(root)
+
+		var stdout, stderr bytes.Buffer
+
+		code := naja.ExecuteWithIO(
+			t.Context(),
+			root,
+			strings.NewReader(""),
+			&stdout,
+			&stderr,
+			naja.WithArgs(args),
+		)
+
+		return code, stdout.String(), stderr.String()
+	}
+
+	code, stdout, stderr := execute("--completion", "bash")
+	if code != naja.ExitOK || !strings.Contains(stdout, "bash completion") {
+		t.Fatalf("--completion bash = (%d, %d bytes, %q)", code, len(stdout), stderr)
+	}
+
+	code, _, stderr = execute()
+	if code != naja.ExitError || !strings.Contains(stderr, errConfig.Error()) {
+		t.Fatalf("plain run = (%d, %q), want hook error", code, stderr)
+	}
 }
 
 func visibleCommandNames(cmd *cobra.Command) []string {

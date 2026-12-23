@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1257,14 +1258,8 @@ func scanJSONOrFormatArg(
 		}
 
 		if hasJSONFlag {
-			switch arg {
-			case "--json", "--json=true":
-				active = true
-				seen = true
-
-				continue
-			case "--json=false":
-				active = false
+			if val, ok := parseJSONArg(arg); ok {
+				active = val
 				seen = true
 
 				continue
@@ -1295,6 +1290,21 @@ func scanJSONOrFormatArg(
 	}
 
 	return active, seen
+}
+
+func parseJSONArg(arg string) (bool, bool) {
+	if arg == "--json" {
+		return true, true
+	}
+
+	val, ok := strings.CutPrefix(arg, "--json=")
+	if !ok {
+		return false, false
+	}
+
+	parsed, err := strconv.ParseBool(val)
+
+	return parsed, err == nil
 }
 
 func formatUsageLine(cmd *cobra.Command) string {
