@@ -825,13 +825,27 @@ func formatFlagDescription(f *pflag.Flag) string {
 
 func stripBacktickedPlaceholder(raw string, placeholder string, unquoted string) string {
 	token := "`" + placeholder + "`"
-	if !strings.HasSuffix(strings.TrimRight(raw, " \t\n"), token) {
+	if !strings.Contains(raw, token) {
 		return unquoted
 	}
 
+	if before, after, ok := strings.Cut(raw, token); ok {
+		trimmedBefore := strings.TrimRight(before, " \t")
+		trimmedAfter := strings.TrimLeft(after, " \t")
+
+		if trimmedAfter == "" || strings.HasPrefix(trimmedAfter, "(") ||
+			strings.HasPrefix(trimmedAfter, "[") {
+			if trimmedAfter == "" {
+				return strings.TrimRight(trimmedBefore, " \t\n")
+			}
+
+			return trimmedBefore + " " + trimmedAfter
+		}
+	}
+
 	trimmed := strings.TrimRight(unquoted, " \t\n")
-	if strings.HasSuffix(trimmed, placeholder) {
-		return strings.TrimRight(strings.TrimSuffix(trimmed, placeholder), " \t")
+	if before, ok := strings.CutSuffix(trimmed, placeholder); ok {
+		return strings.TrimRight(before, " \t")
 	}
 
 	return unquoted

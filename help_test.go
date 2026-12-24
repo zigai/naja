@@ -393,7 +393,7 @@ func TestStripTrailingBacktickPlaceholderAndExistingDefault(t *testing.T) {
 	root := &cobra.Command{Use: "app", Short: "Demo", RunE: noopRunE}
 	root.Flags().String("addr", "127.0.0.1:8080", "HTTP listen address `<host:port>`")
 	root.Flags().String("output", "", "Write output to `file`")
-	root.Flags().String("ledger", "default.json", "Path to ledger (default: next to db)")
+	root.Flags().String("ledger", "default.json", "Path to ledger `<path>` (default: next to db)")
 
 	naja.Apply(root, naja.WithWidth(120))
 
@@ -407,6 +407,14 @@ func TestStripTrailingBacktickPlaceholderAndExistingDefault(t *testing.T) {
 	text := out.String()
 	if strings.Contains(text, "HTTP listen address <host:port>") {
 		t.Fatalf("trailing backticked metavar duplicated in description:\n%s", text)
+	}
+
+	if strings.Contains(text, "Path to ledger <path>") {
+		t.Fatalf("backticked metavar before default duplicated in description:\n%s", text)
+	}
+
+	if !strings.Contains(text, "Path to ledger (default: next to db)") {
+		t.Fatalf("expected clean ledger line:\n%s", text)
 	}
 
 	if !strings.Contains(text, "HTTP listen address [default: 127.0.0.1:8080]") {
