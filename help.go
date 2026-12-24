@@ -782,7 +782,11 @@ func inferMetavar(valType string, flagName string) string {
 }
 
 func formatFlagDescription(f *pflag.Flag) string {
-	_, usage := pflag.UnquoteUsage(f)
+	name, usage := pflag.UnquoteUsage(f)
+	if strings.HasPrefix(name, "<") && strings.HasSuffix(name, ">") {
+		usage = stripBacktickedPlaceholder(f.Usage, name, usage)
+	}
+
 	desc := strings.TrimRight(usage, "\n")
 
 	var suffixes []string
@@ -798,10 +802,7 @@ func formatFlagDescription(f *pflag.Flag) string {
 		suffixes = append(suffixes, fmt.Sprintf("[env: %s]", envVars[0]))
 	}
 
-	if defSuffix := formatDefaultSuffix(
-		f,
-	); defSuffix != "" &&
-		!strings.Contains(desc, "[default:") {
+	if defSuffix := formatDefaultSuffix(f); defSuffix != "" && !hasExistingDefault(desc) {
 		suffixes = append(suffixes, defSuffix)
 	}
 
@@ -820,6 +821,26 @@ func formatFlagDescription(f *pflag.Flag) string {
 	}
 
 	return first + " " + joined + "\n" + rest
+}
+
+func stripBacktickedPlaceholder(raw string, placeholder string, unquoted string) string {
+	token := "`" + placeholder + "`"
+	if !strings.HasSuffix(strings.TrimRight(raw, " \t\n"), token) {
+		return unquoted
+	}
+
+	trimmed := strings.TrimRight(unquoted, " \t\n")
+	if strings.HasSuffix(trimmed, placeholder) {
+		return strings.TrimRight(strings.TrimSuffix(trimmed, placeholder), " \t")
+	}
+
+	return unquoted
+}
+
+func hasExistingDefault(desc string) bool {
+	return strings.Contains(desc, "[default:") ||
+		strings.Contains(desc, "(default:") ||
+		strings.Contains(desc, "(default ")
 }
 
 func choicesAlreadyInMetavar(f *pflag.Flag, choices []string) bool {

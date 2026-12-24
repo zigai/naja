@@ -386,3 +386,38 @@ func TestHideDefaultAndSetDefaultText(t *testing.T) {
 		}
 	}
 }
+
+func TestStripTrailingBacktickPlaceholderAndExistingDefault(t *testing.T) {
+	t.Parallel()
+
+	root := &cobra.Command{Use: "app", Short: "Demo", RunE: noopRunE}
+	root.Flags().String("addr", "127.0.0.1:8080", "HTTP listen address `<host:port>`")
+	root.Flags().String("output", "", "Write output to `file`")
+	root.Flags().String("ledger", "default.json", "Path to ledger (default: next to db)")
+
+	naja.Apply(root, naja.WithWidth(120))
+
+	var out bytes.Buffer
+	root.SetOut(&out)
+
+	if err := root.Help(); err != nil {
+		t.Fatalf("Help() error = %v", err)
+	}
+
+	text := out.String()
+	if strings.Contains(text, "HTTP listen address <host:port>") {
+		t.Fatalf("trailing backticked metavar duplicated in description:\n%s", text)
+	}
+
+	if !strings.Contains(text, "HTTP listen address [default: 127.0.0.1:8080]") {
+		t.Fatalf("expected clean addr line:\n%s", text)
+	}
+
+	if !strings.Contains(text, "Write output to file") {
+		t.Fatalf("prose backtick word should stay in description:\n%s", text)
+	}
+
+	if strings.Contains(text, "[default: default.json]") {
+		t.Fatalf("existing (default: ...) should suppress duplicate [default: ...]:\n%s", text)
+	}
+}
