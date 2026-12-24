@@ -164,6 +164,33 @@ func (b *Binding[T]) Inner() *stratacobra.Binding[T] {
 	return b.inner
 }
 
+// NoConfig reports whether --no-config was set for the current command.
+func (b *Binding[T]) NoConfig() bool {
+	if b == nil || b.inner == nil {
+		return false
+	}
+
+	return b.inner.NoConfig()
+}
+
+// ConfigPath returns the explicit --config path, if one was set.
+func (b *Binding[T]) ConfigPath() string {
+	if b == nil || b.inner == nil {
+		return ""
+	}
+
+	return b.inner.ConfigPath()
+}
+
+// ConfigEnvVar returns the environment variable name overriding the config file path.
+func (b *Binding[T]) ConfigEnvVar() string {
+	if b == nil || b.inner == nil {
+		return ""
+	}
+
+	return b.inner.ConfigEnvVar()
+}
+
 // Flag binds a flag for key on flagSet using the bound struct field's type and defaults.
 func (b *Binding[T]) Flag(flagSet *pflag.FlagSet, key string, usage string) *pflag.Flag {
 	if b == nil || b.inner == nil {
