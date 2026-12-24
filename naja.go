@@ -40,6 +40,7 @@ func (e argsProbeError) Error() string {
 type applyConfig struct {
 	width        int
 	defaultWidth int
+	onHelpError  func(error)
 }
 
 // Option configures how Apply sets up a Cobra command tree.
@@ -56,6 +57,13 @@ func WithWidth(width int) Option {
 func WithDefaultWidth(width int) Option {
 	return func(cfg *applyConfig) {
 		cfg.defaultWidth = width
+	}
+}
+
+// WithHelpError registers a callback invoked when writing help output fails.
+func WithHelpError(fn func(error)) Option {
+	return func(cfg *applyConfig) {
+		cfg.onHelpError = fn
 	}
 }
 
@@ -242,6 +250,7 @@ func Apply(root *cobra.Command, opts ...Option) {
 	cfg := applyConfig{
 		width:        0,
 		defaultWidth: defaultHelpWidth,
+		onHelpError:  nil,
 	}
 
 	for _, opt := range opts {
@@ -263,12 +272,13 @@ func Apply(root *cobra.Command, opts ...Option) {
 	})
 
 	root.SetHelpFunc(func(target *cobra.Command, _ []string) {
-		renderHelp(target, cfg)
+		if err := renderHelp(target, cfg); err != nil && cfg.onHelpError != nil {
+			cfg.onHelpError(err)
+		}
 	})
 
 	root.SetUsageFunc(func(target *cobra.Command) error {
-		renderUsage(target, cfg)
-		return nil
+		return renderUsage(target, cfg)
 	})
 
 	applyTree(root)

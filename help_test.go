@@ -2,7 +2,9 @@ package naja_test
 
 import (
 	"bytes"
+	"errors"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -427,5 +429,68 @@ func TestStripTrailingBacktickPlaceholderAndExistingDefault(t *testing.T) {
 
 	if strings.Contains(text, "[default: default.json]") {
 		t.Fatalf("existing (default: ...) should suppress duplicate [default: ...]:\n%s", text)
+	}
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write(_ []byte) (int, error) { return 0, w.err }
+
+func TestFlagDescriptionCapitalization(t *testing.T) {
+	t.Parallel()
+
+	root := &cobra.Command{Use: "mytool", Short: "Demo", RunE: noopRunE}
+	root.Flags().Bool("quiet", false, "suppress non-error output")
+	root.Flags().Bool("ci", false, "read-only check mode")
+	root.Flags().String("self", "", "mytool config override")
+	root.Flags().String("os", "", "macOS target mode")
+	root.Flags().String("file", "", "config.toml path")
+	root.Flags().String("raw", "", "--socket path override")
+
+	naja.Apply(root, naja.WithWidth(120))
+
+	var out bytes.Buffer
+	root.SetOut(&out)
+
+	if err := root.Help(); err != nil {
+		t.Fatalf("Help() error = %v", err)
+	}
+
+	text := out.String()
+	for _, want := range []string{
+		"Suppress non-error output",
+		"Read-only check mode",
+		"mytool config override",
+		"macOS target mode",
+		"config.toml path",
+		"--socket path override",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("help missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestWithHelpErrorReportsWriteFailure(t *testing.T) {
+	t.Parallel()
+
+	var gotErr error
+
+	root := &cobra.Command{Use: "app", Short: "Demo", RunE: noopRunE}
+	naja.Apply(root, naja.WithWidth(100), naja.WithHelpError(func(err error) {
+		gotErr = err
+	}))
+
+	root.SetOut(failingWriter{err: syscall.EPIPE})
+	root.SetErr(failingWriter{err: syscall.EPIPE})
+
+	_ = root.Help()
+
+	if !errors.Is(gotErr, syscall.EPIPE) {
+		t.Fatalf("WithHelpError got %v, want EPIPE", gotErr)
+	}
+
+	if err := root.Usage(); !errors.Is(err, syscall.EPIPE) {
+		t.Fatalf("Usage() got %v, want EPIPE", err)
 	}
 }

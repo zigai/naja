@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
@@ -236,12 +237,12 @@ func setFlagAnnotation(flag *pflag.Flag, key string, value string) {
 	flag.Annotations[key] = []string{value}
 }
 
-func renderHelp(cmd *cobra.Command, cfg applyConfig) {
-	renderHelpOrUsage(cmd, cfg, cmd.OutOrStdout(), true)
+func renderHelp(cmd *cobra.Command, cfg applyConfig) error {
+	return renderHelpOrUsage(cmd, cfg, cmd.OutOrStdout(), true)
 }
 
-func renderUsage(cmd *cobra.Command, cfg applyConfig) {
-	renderHelpOrUsage(cmd, cfg, cmd.OutOrStderr(), false)
+func renderUsage(cmd *cobra.Command, cfg applyConfig) error {
+	return renderHelpOrUsage(cmd, cfg, cmd.OutOrStderr(), false)
 }
 
 func renderHelpOrUsage(
@@ -249,8 +250,9 @@ func renderHelpOrUsage(
 	cfg applyConfig,
 	out io.Writer,
 	includeHeader bool,
-) {
+) error {
 	width := resolveHelpWidth(out, cfg)
+	rootName := cmd.Root().Name()
 
 	localFlags := reorderTrailingLocalFlags(collectVisibleFlags(cmd.LocalFlags()))
 	globalFlags := collectVisibleFlags(cmd.InheritedFlags())
@@ -258,8 +260,8 @@ func renderHelpOrUsage(
 
 	argRows := buildArgumentRows(cmd)
 	cmdSections := buildCommandSections(cmd)
-	localFlagSections := buildLocalFlagSections(cmd, localFlags, hasShorthand)
-	globalFlagRows := buildFlagRows(globalFlags, hasShorthand)
+	localFlagSections := buildLocalFlagSections(cmd, localFlags, hasShorthand, rootName)
+	globalFlagRows := buildFlagRows(globalFlags, hasShorthand, rootName)
 
 	gutter := maxLabelWidth(argRows, cmdSections, localFlagSections, globalFlagRows)
 
@@ -292,7 +294,11 @@ func renderHelpOrUsage(
 		writeRowSection(&b, "Global Flags:", globalFlagRows, gutter, width)
 	}
 
-	_, _ = io.WriteString(out, b.String())
+	if _, err := io.WriteString(out, b.String()); err != nil {
+		return fmt.Errorf("write help output: %w", err)
+	}
+
+	return nil
 }
 
 func reorderTrailingLocalFlags(flags []*pflag.Flag) []*pflag.Flag {
@@ -517,6 +523,7 @@ func buildLocalFlagSections(
 	cmd *cobra.Command,
 	flags []*pflag.Flag,
 	alignShorthand bool,
+	rootName string,
 ) []helpSection {
 	if len(flags) == 0 {
 		return nil
@@ -534,7 +541,7 @@ func buildLocalFlagSections(
 	if !hasGroups {
 		return []helpSection{{
 			title: ensureColon(defaultFlagGroupTitle),
-			rows:  buildFlagRows(flags, alignShorthand),
+			rows:  buildFlagRows(flags, alignShorthand, rootName),
 		}}
 	}
 
@@ -566,7 +573,7 @@ func buildLocalFlagSections(
 
 		sections = append(sections, helpSection{
 			title: ensureColon(group),
-			rows:  buildFlagRows(groupFlags, alignShorthand),
+			rows:  buildFlagRows(groupFlags, alignShorthand, rootName),
 		})
 	}
 
@@ -679,12 +686,12 @@ func anyHasShorthand(flags []*pflag.Flag) bool {
 	return false
 }
 
-func buildFlagRows(flags []*pflag.Flag, alignShorthand bool) []helpRow {
+func buildFlagRows(flags []*pflag.Flag, alignShorthand bool, rootName string) []helpRow {
 	rows := make([]helpRow, 0, len(flags))
 	for _, f := range flags {
 		rows = append(rows, helpRow{
 			label: formatFlagLabel(f, alignShorthand),
-			desc:  formatFlagDescription(f),
+			desc:  formatFlagDescription(f, rootName),
 		})
 	}
 
@@ -781,13 +788,13 @@ func inferMetavar(valType string, flagName string) string {
 	return "<" + lower + ">"
 }
 
-func formatFlagDescription(f *pflag.Flag) string {
+func formatFlagDescription(f *pflag.Flag, rootName string) string {
 	name, usage := pflag.UnquoteUsage(f)
 	if strings.HasPrefix(name, "<") && strings.HasSuffix(name, ">") {
 		usage = stripBacktickedPlaceholder(f.Usage, name, usage)
 	}
 
-	desc := strings.TrimRight(usage, "\n")
+	desc := capitalizeFlagDescription(strings.TrimRight(usage, "\n"), rootName)
 
 	var suffixes []string
 
@@ -821,6 +828,33 @@ func formatFlagDescription(f *pflag.Flag) string {
 	}
 
 	return first + " " + joined + "\n" + rest
+}
+
+func capitalizeFlagDescription(desc string, rootName string) string {
+	if desc == "" {
+		return desc
+	}
+
+	firstWord := desc
+	if idx := strings.IndexAny(desc, " \t\n:,"); idx >= 0 {
+		firstWord = desc[:idx]
+	}
+
+	if rootName != "" && firstWord == rootName {
+		return desc
+	}
+
+	if strings.ContainsAny(firstWord, "_/.=") {
+		return desc
+	}
+
+	for i, r := range firstWord {
+		if i > 0 && unicode.IsUpper(r) {
+			return desc
+		}
+	}
+
+	return capitalizeFirst(desc)
 }
 
 func stripBacktickedPlaceholder(raw string, placeholder string, unquoted string) string {
