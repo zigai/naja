@@ -461,6 +461,28 @@ func TestTableWrappedWideGlyphsRespectMaxWidth(t *testing.T) {
 	})
 }
 
+func TestTableShowHeaderWhenEmpty(t *testing.T) {
+	t.Parallel()
+
+	tbl := table.New(
+		[]table.Column{
+			{Header: "ID"},
+			{Header: "STATUS"},
+		},
+		&table.Options{ShowHeaderWhenEmpty: true},
+	)
+
+	var buf bytes.Buffer
+	if err := tbl.Render(&buf); err != nil {
+		t.Fatalf("Render error = %v", err)
+	}
+
+	want := "ID  STATUS\n──────────\n"
+	if buf.String() != want {
+		t.Fatalf("output = %q, want %q", buf.String(), want)
+	}
+}
+
 type ttyCaptureWriter struct {
 	buf *bytes.Buffer
 	tty *os.File

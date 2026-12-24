@@ -54,13 +54,14 @@ type Column struct {
 //
 //exhaustruct:optional
 type Options struct {
-	EmptyMessage string
-	MaxWidth     int
-	NoTruncate   bool
-	Full         bool
-	CardFallback bool
-	Gap          int
-	SummaryRow   []string
+	EmptyMessage        string
+	ShowHeaderWhenEmpty bool
+	MaxWidth            int
+	NoTruncate          bool
+	Full                bool
+	CardFallback        bool
+	Gap                 int
+	SummaryRow          []string
 }
 
 // Table renders thin-rule aligned console tables via go-pretty without vertical borders.
@@ -116,7 +117,7 @@ func (t *Table) SetSummary(cells ...string) {
 
 // Render writes the formatted table (or empty-state notice) to w.
 func (t *Table) Render(w io.Writer) error {
-	if len(t.rows) == 0 {
+	if len(t.rows) == 0 && !t.opts.ShowHeaderWhenEmpty {
 		if _, err := fmt.Fprintln(w, t.opts.EmptyMessage); err != nil {
 			return fmt.Errorf("write empty table notice: %w", err)
 		}
