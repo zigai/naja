@@ -1316,3 +1316,23 @@ func TestInvalidUTF8PreservedAcrossJSONExportAndHumanEscape(t *testing.T) {
 		t.Fatalf("EscapeTerminal invalid UTF-8 next to control = %q", got)
 	}
 }
+
+func TestParseTimeFilterEnforcesSentinelAndMaxSpan(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 3, 10, 14, 30, 0, 0, time.UTC)
+
+	for _, raw := range []string{"", "-5m", "100001d", "soon"} {
+		_, err := logview.ParseTimeFilter(raw, now, time.UTC)
+		if !errors.Is(err, logview.ErrInvalidTimeFilter) {
+			t.Errorf("ParseTimeFilter(%q) error = %v, want ErrInvalidTimeFilter", raw, err)
+		}
+	}
+
+	if _, err := logview.ParseHumanDuration("100001d"); !errors.Is(
+		err,
+		logview.ErrInvalidTimeFilter,
+	) {
+		t.Errorf("ParseHumanDuration(100001d) error = %v, want ErrInvalidTimeFilter", err)
+	}
+}

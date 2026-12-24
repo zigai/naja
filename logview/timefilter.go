@@ -10,24 +10,28 @@ import (
 )
 
 const (
-	hoursPerDay  = 24
-	daysPerWeek  = 7
-	noonHour     = 12
-	nanosPerSec  = float64(time.Second)
-	nanosPerMin  = float64(time.Minute)
-	nanosPerHour = float64(time.Hour)
-	nanosPerDay  = float64(hoursPerDay * time.Hour)
-	nanosPerWeek = float64(daysPerWeek * hoursPerDay * time.Hour)
+	// MaxFilterSpan is the maximum accepted duration span for time filters (100,000 days).
+	MaxFilterSpan = 100_000 * 24 * time.Hour
+	hoursPerDay   = 24
+	daysPerWeek   = 7
+	noonHour      = 12
+	nanosPerSec   = float64(time.Second)
+	nanosPerMin   = float64(time.Minute)
+	nanosPerHour  = float64(time.Hour)
+	nanosPerDay   = float64(hoursPerDay * time.Hour)
+	nanosPerWeek  = float64(daysPerWeek * hoursPerDay * time.Hour)
 )
 
-var errInvalidTimeFilter = errors.New("invalid time filter")
+// ErrInvalidTimeFilter is returned when a time filter or duration expression cannot be parsed
+// or falls outside [0, MaxFilterSpan].
+var ErrInvalidTimeFilter = errors.New("invalid time filter")
 
 // ParseHumanDuration parses a strictly positive duration expression supporting compound units
 // (ns, us, ms, s, m, h, d, w), such as "15m", "2h", or "1w2d3h".
 func ParseHumanDuration(raw string) (time.Duration, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return 0, fmt.Errorf("%w: duration cannot be empty", errInvalidTimeFilter)
+		return 0, fmt.Errorf("%w: duration cannot be empty", ErrInvalidTimeFilter)
 	}
 
 	dur, matched, err := parsePositiveDuration(trimmed)
@@ -38,7 +42,7 @@ func ParseHumanDuration(raw string) (time.Duration, error) {
 	if !matched {
 		return 0, fmt.Errorf(
 			"%w %q: expected a positive duration (15m, 2h, 1d, 1w)",
-			errInvalidTimeFilter,
+			ErrInvalidTimeFilter,
 			raw,
 		)
 	}
@@ -69,7 +73,7 @@ func ParseTimeBound(
 
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return time.Time{}, fmt.Errorf("%w: time value cannot be empty", errInvalidTimeFilter)
+		return time.Time{}, fmt.Errorf("%w: time value cannot be empty", ErrInvalidTimeFilter)
 	}
 
 	localNow := now.In(loc)
@@ -104,7 +108,7 @@ func ParseTimeBound(
 
 	return time.Time{}, fmt.Errorf(
 		"%w %q: expected a positive duration (15m, 2h, 1d, 1w), today, yesterday, or timestamp",
-		errInvalidTimeFilter,
+		ErrInvalidTimeFilter,
 		raw,
 	)
 }
@@ -213,7 +217,7 @@ func parsePositiveDuration(raw string) (time.Duration, bool, error) {
 		if _, ok := sumDurationNanos(rest); ok {
 			return 0, true, fmt.Errorf(
 				"%w %q: duration must be positive",
-				errInvalidTimeFilter,
+				ErrInvalidTimeFilter,
 				raw,
 			)
 		}
@@ -226,13 +230,23 @@ func parsePositiveDuration(raw string) (time.Duration, bool, error) {
 		return 0, false, nil
 	}
 
-	if totalNs <= 0 || totalNs > float64(math.MaxInt64) {
-		return 0, true, fmt.Errorf("%w %q: duration must be positive", errInvalidTimeFilter, raw)
+	if totalNs <= 0 || totalNs > float64(MaxFilterSpan) {
+		return 0, true, fmt.Errorf(
+			"%w %q: duration must be between 1ns and %v",
+			ErrInvalidTimeFilter,
+			raw,
+			MaxFilterSpan,
+		)
 	}
 
 	dur := time.Duration(math.Round(totalNs))
-	if dur <= 0 {
-		return 0, true, fmt.Errorf("%w %q: duration must be positive", errInvalidTimeFilter, raw)
+	if dur <= 0 || dur > MaxFilterSpan {
+		return 0, true, fmt.Errorf(
+			"%w %q: duration must be between 1ns and %v",
+			ErrInvalidTimeFilter,
+			raw,
+			MaxFilterSpan,
+		)
 	}
 
 	return dur, true, nil
