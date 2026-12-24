@@ -196,7 +196,7 @@ func validateViewArgs(
 	cfg Config,
 ) (logview.ViewOptions, error) {
 	if len(args) > 0 {
-		return logview.ViewOptions{}, naja.NoArgs(cmd, args)
+		return logview.ViewOptions{}, fmt.Errorf("validate logs args: %w", naja.NoArgs(cmd, args))
 	}
 
 	opts, err := parseAndValidateViewFlags(cmd, vf, cfg)
@@ -848,7 +848,7 @@ func registerClearFlags(cmd *cobra.Command, cfg Config, cf *clearFlags) {
 
 func validateClearArgs(cmd *cobra.Command, args []string, cfg Config, cf *clearFlags) error {
 	if len(args) > 0 {
-		return naja.NoArgs(cmd, args)
+		return fmt.Errorf("validate clear args: %w", naja.NoArgs(cmd, args))
 	}
 
 	if cfg.HasComponents && cmd.Flags().Changed("component") {

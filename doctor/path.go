@@ -78,6 +78,7 @@ func findPathCopies(binName string, pathEnv string) []string {
 }
 
 func isExecutableFile(path string) bool {
+	//nolint:gosec // PATH entry lookup is intentional for doctor diagnostics
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return false

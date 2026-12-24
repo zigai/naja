@@ -4,6 +4,7 @@ package logwrite
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 
@@ -17,7 +18,11 @@ func lockFile(f *os.File) error {
 			continue
 		}
 
-		return err
+		if err != nil {
+			return fmt.Errorf("lock file: %w", err)
+		}
+
+		return nil
 	}
 }
 

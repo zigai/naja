@@ -87,17 +87,7 @@ func MarkGroup(cmd *cobra.Command) {
 func ComposeArgs(validators ...cobra.PositionalArgs) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if cmd == argsProbeCmd {
-			for _, v := range validators {
-				if v == nil {
-					continue
-				}
-
-				if probeErr, ok := errors.AsType[argsProbeError](v(argsProbeCmd, nil)); ok {
-					return probeErr
-				}
-			}
-
-			return nil
+			return probeComposedArgs(validators)
 		}
 
 		for _, v := range validators {
@@ -112,6 +102,20 @@ func ComposeArgs(validators ...cobra.PositionalArgs) cobra.PositionalArgs {
 
 		return nil
 	}
+}
+
+func probeComposedArgs(validators []cobra.PositionalArgs) error {
+	for _, v := range validators {
+		if v == nil {
+			continue
+		}
+
+		if probeErr, ok := errors.AsType[argsProbeError](v(argsProbeCmd, nil)); ok {
+			return probeErr
+		}
+	}
+
+	return nil
 }
 
 // ExactArgs returns a Cobra positional validator requiring exactly len(specs) arguments and
@@ -292,6 +296,15 @@ func BindCompletionFlag(root *cobra.Command) *pflag.Flag {
 		"Generate shell completion script",
 	)
 
+	wrapCompletionArgs(root)
+	skipPreRunOnCompletion(root)
+	skipPersistentPreRunOnCompletion(root)
+	wrapCompletionRun(root, &shell)
+
+	return flag
+}
+
+func wrapCompletionArgs(root *cobra.Command) {
 	origArgs := root.Args
 	root.Args = func(c *cobra.Command, args []string) error {
 		if c == argsProbeCmd && origArgs != nil {
@@ -312,7 +325,9 @@ func BindCompletionFlag(root *cobra.Command) *pflag.Flag {
 
 		return nil
 	}
+}
 
+func skipPreRunOnCompletion(root *cobra.Command) {
 	origPreRun := root.PreRun
 	origPreRunE := root.PreRunE
 	root.PreRun = nil
@@ -331,15 +346,15 @@ func BindCompletionFlag(root *cobra.Command) *pflag.Flag {
 
 		return nil
 	}
+}
 
-	skipPersistentPreRunOnCompletion(root)
-
+func wrapCompletionRun(root *cobra.Command, shell *string) {
 	origRun := root.Run
 	origRunE := root.RunE
 	root.Run = nil
 	root.RunE = func(c *cobra.Command, args []string) error {
 		if c.Flags().Changed("completion") {
-			return writeShellCompletion(c, shell)
+			return writeShellCompletion(c, *shell)
 		}
 
 		if origRunE != nil {
@@ -353,8 +368,6 @@ func BindCompletionFlag(root *cobra.Command) *pflag.Flag {
 
 		return nil
 	}
-
-	return flag
 }
 
 func skipPersistentPreRunOnCompletion(root *cobra.Command) {
@@ -502,37 +515,7 @@ func newSafeHelpCommand(root *cobra.Command) *cobra.Command {
 		RunE: func(c *cobra.Command, args []string) error {
 			target, remaining, err := c.Root().Find(args)
 			if err != nil || target == nil || len(remaining) > 0 {
-				bad := strings.Join(args, " ")
-				if len(remaining) > 0 {
-					bad = remaining[0]
-				}
-
-				hint := ""
-
-				if target != nil {
-					if target.SuggestionsMinimumDistance <= 0 {
-						target.SuggestionsMinimumDistance = 2
-					}
-
-					if suggestions := target.SuggestionsFor(bad); len(suggestions) > 0 {
-						hint = fmt.Sprintf(
-							"Did you mean %q? Run '%s --help' for details.",
-							suggestions[0],
-							target.CommandPath(),
-						)
-					}
-				}
-
-				return &UsageError{
-					Code: CodeInvalidArgument,
-					Err: fmt.Errorf(
-						"%w %q for %q",
-						errUnknownCommand,
-						bad,
-						c.Root().CommandPath(),
-					),
-					Hint: hint,
-				}
+				return buildUnknownHelpTopicError(c, target, args, remaining)
 			}
 
 			target.InitDefaultHelpFlag()
@@ -540,6 +523,45 @@ func newSafeHelpCommand(root *cobra.Command) *cobra.Command {
 
 			return target.Help()
 		},
+	}
+}
+
+func buildUnknownHelpTopicError(
+	c *cobra.Command,
+	target *cobra.Command,
+	args []string,
+	remaining []string,
+) error {
+	bad := strings.Join(args, " ")
+	if len(remaining) > 0 {
+		bad = remaining[0]
+	}
+
+	hint := ""
+
+	if target != nil {
+		if target.SuggestionsMinimumDistance <= 0 {
+			target.SuggestionsMinimumDistance = 2
+		}
+
+		if suggestions := target.SuggestionsFor(bad); len(suggestions) > 0 {
+			hint = fmt.Sprintf(
+				"Did you mean %q? Run '%s --help' for details.",
+				suggestions[0],
+				target.CommandPath(),
+			)
+		}
+	}
+
+	return &UsageError{
+		Code: CodeInvalidArgument,
+		Err: fmt.Errorf(
+			"%w %q for %q",
+			errUnknownCommand,
+			bad,
+			c.Root().CommandPath(),
+		),
+		Hint: hint,
 	}
 }
 

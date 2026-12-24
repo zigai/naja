@@ -121,7 +121,10 @@ func runPagerForeground(
 	case <-ctx.Done():
 		_ = unix.Kill(-pgid, unix.SIGKILL)
 
-		<-waitCh
+		// Drain both goroutines before returning so the pager cannot write after exit.
+		waitErr := <-waitCh
+		_ = waitErr
+
 		<-writeDone
 
 		return fmt.Errorf("pager canceled: %w", ctx.Err())
@@ -147,37 +150,35 @@ func startForegroundPager(
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, false, fmt.Errorf("open pager stdin: %w", err)
 	}
 
-	if startErr := cmd.Start(); startErr == nil {
+	startErr := cmd.Start()
+	if startErr == nil {
 		return cmd, stdinPipe, false, nil
-	} else {
-		_ = stdinPipe.Close()
-
-		if !errors.Is(startErr, syscall.EPERM) && !errors.Is(startErr, syscall.ENOTTY) &&
-			!errors.Is(startErr, syscall.EINVAL) {
-			return nil, nil, false, startErr
-		}
 	}
 
-	fallback := exec.CommandContext(
-		ctx,
-		args[0],
-		args[1:]...,
-	) //nolint:gosec // user-configured $PAGER
+	_ = stdinPipe.Close()
+
+	if !errors.Is(startErr, syscall.EPERM) && !errors.Is(startErr, syscall.ENOTTY) &&
+		!errors.Is(startErr, syscall.EINVAL) {
+		return nil, nil, false, fmt.Errorf("start pager: %w", startErr)
+	}
+
+	//nolint:gosec // user-configured $PAGER
+	fallback := exec.CommandContext(ctx, args[0], args[1:]...)
 	fallback.Stdout = unwrapStdFileWriter(stdout)
 	fallback.Stderr = unwrapStdFileWriter(stderr)
 	fallback.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	fbPipe, err := fallback.StdinPipe()
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, false, fmt.Errorf("open fallback pager stdin: %w", err)
 	}
 
 	if err := fallback.Start(); err != nil {
 		_ = fbPipe.Close()
-		return nil, nil, false, err
+		return nil, nil, false, fmt.Errorf("start fallback pager: %w", err)
 	}
 
 	return fallback, fbPipe, true, nil

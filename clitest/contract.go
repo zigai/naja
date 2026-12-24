@@ -347,40 +347,11 @@ func validateSingleCmdHelp(tb testing.TB, node cmdNode, res Result) {
 
 	orderedSections := parseOrderedHelpSections(res.Stdout)
 
-	var (
-		helpSectionRows []parsedFlagRow
-		lastFlagTitle   string
-		foundHelp       bool
+	helpSectionRows, lastFlagTitle, foundHelp := inspectHelpFlagSections(
+		tb,
+		node.label,
+		orderedSections,
 	)
-
-	for _, sec := range orderedSections {
-		if sec.title == "Usage:" || sec.title == "Aliases:" || sec.title == "Examples:" ||
-			sec.title == "Arguments:" || sec.title == "Commands:" {
-			continue
-		}
-
-		rows := parseFlagRows(sec.lines)
-		if len(rows) == 0 {
-			continue
-		}
-
-		for _, row := range rows {
-			if row.shorthand == "h" && row.longName == "help" {
-				tb.Errorf(
-					"command %q --help renders -h, --help in %s; -h must remain free",
-					node.label,
-					sec.title,
-				)
-			}
-
-			if row.longName == "help" && sec.title != "Global Flags:" {
-				foundHelp = true
-				helpSectionRows = rows
-				lastFlagTitle = sec.title
-			}
-		}
-	}
-
 	if !foundHelp || len(helpSectionRows) == 0 {
 		tb.Errorf("command %q --help missing local flag section containing --help", node.label)
 		return
@@ -409,6 +380,50 @@ func validateSingleCmdHelp(tb testing.TB, node cmdNode, res Result) {
 	}
 }
 
+func inspectHelpFlagSections(
+	tb testing.TB,
+	label string,
+	orderedSections []orderedHelpSection,
+) ([]parsedFlagRow, string, bool) {
+	tb.Helper()
+
+	var (
+		helpSectionRows []parsedFlagRow
+		lastFlagTitle   string
+		foundHelp       bool
+	)
+
+	for _, sec := range orderedSections {
+		if sec.title == "Usage:" || sec.title == "Aliases:" || sec.title == "Examples:" ||
+			sec.title == "Arguments:" || sec.title == "Commands:" {
+			continue
+		}
+
+		rows := parseFlagRows(sec.lines)
+		if len(rows) == 0 {
+			continue
+		}
+
+		for _, row := range rows {
+			if row.shorthand == "h" && row.longName == "help" {
+				tb.Errorf(
+					"command %q --help renders -h, --help in %s; -h must remain free",
+					label,
+					sec.title,
+				)
+			}
+
+			if row.longName == "help" && sec.title != "Global Flags:" {
+				foundHelp = true
+				helpSectionRows = rows
+				lastFlagTitle = sec.title
+			}
+		}
+	}
+
+	return helpSectionRows, lastFlagTitle, foundHelp
+}
+
 func checkVersionFlag(
 	tb testing.TB,
 	ctx context.Context,
@@ -430,61 +445,59 @@ func checkVersionFlag(
 	}
 
 	for _, node := range nodes {
-		verFlag := node.cmd.NonInheritedFlags().Lookup("version")
-		if node.cmd.Version == "" && verFlag == nil {
-			continue
-		}
+		checkCommandVersionFlag(tb, ctx, newRoot, node, helpOutputs, cfg)
+	}
+}
 
-		if verFlag != nil && verFlag.Shorthand != "V" {
-			tb.Errorf(
-				"command %q --version shorthand = %q, want \"V\"",
-				node.label,
-				verFlag.Shorthand,
-			)
-		}
+func checkCommandVersionFlag(
+	tb testing.TB,
+	ctx context.Context,
+	newRoot func() *cobra.Command,
+	node cmdNode,
+	helpOutputs map[string]string,
+	cfg contractConfig,
+) {
+	tb.Helper()
 
-		if vFlag := node.cmd.NonInheritedFlags().ShorthandLookup("v"); vFlag != nil &&
-			vFlag.Name == "version" {
-			tb.Errorf("command %q binds -v to --version; must use -V", node.label)
-		}
+	verFlag := node.cmd.NonInheritedFlags().Lookup("version")
+	if node.cmd.Version == "" && verFlag == nil {
+		return
+	}
 
-		if strings.Contains(helpOutputs[node.label], "-v, --version") {
-			tb.Errorf("command %q --help renders -v, --version; must use -V", node.label)
-		}
+	if verFlag != nil && verFlag.Shorthand != "V" {
+		tb.Errorf(
+			"command %q --version shorthand = %q, want \"V\"",
+			node.label,
+			verFlag.Shorthand,
+		)
+	}
 
-		resShort := RunWithOptions(
+	if vFlag := node.cmd.NonInheritedFlags().ShorthandLookup("v"); vFlag != nil &&
+		vFlag.Name == "version" {
+		tb.Errorf("command %q binds -v to --version; must use -V", node.label)
+	}
+
+	if strings.Contains(helpOutputs[node.label], "-v, --version") {
+		tb.Errorf("command %q --help renders -v, --version; must use -V", node.label)
+	}
+
+	for _, flag := range []string{"-V", "--version"} {
+		res := RunWithOptions(
 			ctx,
 			newRoot(),
 			"",
-			append(slices.Clone(node.path), "-V"),
+			append(slices.Clone(node.path), flag),
 			cfg.execOpts...,
 		)
-		if resShort.ExitCode != naja.ExitOK || strings.TrimSpace(resShort.Stdout) == "" ||
-			resShort.Stderr != "" {
+		if res.ExitCode != naja.ExitOK || strings.TrimSpace(res.Stdout) == "" ||
+			res.Stderr != "" {
 			tb.Errorf(
-				"command %q -V = (exit=%d stdout=%q stderr=%q), want exit 0 on stdout",
+				"command %q %s = (exit=%d stdout=%q stderr=%q), want exit 0 on stdout",
 				node.label,
-				resShort.ExitCode,
-				resShort.Stdout,
-				resShort.Stderr,
-			)
-		}
-
-		resLong := RunWithOptions(
-			ctx,
-			newRoot(),
-			"",
-			append(slices.Clone(node.path), "--version"),
-			cfg.execOpts...,
-		)
-		if resLong.ExitCode != naja.ExitOK || strings.TrimSpace(resLong.Stdout) == "" ||
-			resLong.Stderr != "" {
-			tb.Errorf(
-				"command %q --version = (exit=%d stdout=%q stderr=%q), want exit 0 on stdout",
-				node.label,
-				resLong.ExitCode,
-				resLong.Stdout,
-				resLong.Stderr,
+				flag,
+				res.ExitCode,
+				res.Stdout,
+				res.Stderr,
 			)
 		}
 	}
@@ -619,34 +632,45 @@ func checkFlagContractRules(tb testing.TB, nodes []cmdNode) {
 		})
 
 		node.cmd.NonInheritedFlags().VisitAll(func(f *pflag.Flag) {
-			if f.Hidden {
-				return
-			}
-
-			if isForbiddenBooleanNegation(f.Name) {
-				tb.Errorf("command %q defines forbidden boolean negation --%s", node.label, f.Name)
-			}
-
-			if f.Name == "plain" {
-				tb.Errorf("command %q defines --plain; plain text must be the default", node.label)
-			}
-
-			if isSecretFlagName(f.Name) {
-				tb.Errorf(
-					"command %q accepts secret via CLI flag --%s; read secrets from stdin, file, or env",
-					node.label,
-					f.Name,
-				)
-			}
-
-			if inheritedNames[f.Name] && f.Name != "help" {
-				tb.Errorf(
-					"command %q local flag --%s duplicates inherited persistent flag",
-					node.label,
-					f.Name,
-				)
-			}
+			checkLocalFlagContract(tb, node.label, f, inheritedNames)
 		})
+	}
+}
+
+func checkLocalFlagContract(
+	tb testing.TB,
+	label string,
+	f *pflag.Flag,
+	inheritedNames map[string]bool,
+) {
+	tb.Helper()
+
+	if f.Hidden {
+		return
+	}
+
+	if isForbiddenBooleanNegation(f.Name) {
+		tb.Errorf("command %q defines forbidden boolean negation --%s", label, f.Name)
+	}
+
+	if f.Name == "plain" {
+		tb.Errorf("command %q defines --plain; plain text must be the default", label)
+	}
+
+	if isSecretFlagName(f.Name) {
+		tb.Errorf(
+			"command %q accepts secret via CLI flag --%s; read secrets from stdin, file, or env",
+			label,
+			f.Name,
+		)
+	}
+
+	if inheritedNames[f.Name] && f.Name != "help" {
+		tb.Errorf(
+			"command %q local flag --%s duplicates inherited persistent flag",
+			label,
+			f.Name,
+		)
 	}
 }
 

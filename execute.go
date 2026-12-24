@@ -473,6 +473,10 @@ func executeWithSignals(
 
 	stopSignals()
 
+	return resolveSignalExitCode(code, state, cfg)
+}
+
+func resolveSignalExitCode(code int, state *signalState, cfg execConfig) int {
 	if state.pipeCaught.Load() {
 		if cfg.sigpipePolicy == SIGPIPEExitZero {
 			return ExitOK
@@ -481,14 +485,21 @@ func executeWithSignals(
 		return ExitSIGPIPE
 	}
 
-	if sigCode := int(state.caught.Load()); sigCode != 0 {
-		if sigCode == ExitSIGTERM {
-			if code == ExitSIGINT || (code == ExitOK && cfg.sigtermExit143) {
-				return ExitSIGTERM
-			}
-		} else if code == ExitOK || code == ExitSIGINT {
-			return sigCode
+	sigCode := int(state.caught.Load())
+	if sigCode == 0 {
+		return code
+	}
+
+	if sigCode == ExitSIGTERM {
+		if code == ExitSIGINT || (code == ExitOK && cfg.sigtermExit143) {
+			return ExitSIGTERM
 		}
+
+		return code
+	}
+
+	if code == ExitOK || code == ExitSIGINT {
+		return sigCode
 	}
 
 	return code
@@ -526,37 +537,46 @@ func (s *signalState) run() {
 				return
 			}
 
-			if sig == syscall.SIGTERM {
-				s.handleTerminalSignal(ExitSIGTERM)
-
+			if s.handleSignal(sig, &sigIntCount, &graceTimer, &graceC) {
 				return
 			}
-
-			if sig == syscall.SIGHUP {
-				s.handleTerminalSignal(ExitSIGHUP)
-
-				return
-			}
-
-			sigIntCount++
-			if sigIntCount == 1 {
-				graceTimer = s.startSIGINTGrace()
-				if graceTimer != nil {
-					graceC = graceTimer.C
-				}
-
-				continue
-			}
-
-			s.forceExit()
-
-			return
 		case <-graceC:
 			s.forceExit()
 
 			return
 		}
 	}
+}
+
+func (s *signalState) handleSignal(
+	sig os.Signal,
+	sigIntCount *int,
+	graceTimer **time.Timer,
+	graceC *<-chan time.Time,
+) bool {
+	if sig == syscall.SIGTERM {
+		s.handleTerminalSignal(ExitSIGTERM)
+		return true
+	}
+
+	if sig == syscall.SIGHUP {
+		s.handleTerminalSignal(ExitSIGHUP)
+		return true
+	}
+
+	*sigIntCount++
+	if *sigIntCount == 1 {
+		*graceTimer = s.startSIGINTGrace()
+		if *graceTimer != nil {
+			*graceC = (*graceTimer).C
+		}
+
+		return false
+	}
+
+	s.forceExit()
+
+	return true
 }
 
 func (s *signalState) drainPipe() {
@@ -568,6 +588,7 @@ func (s *signalState) drainPipe() {
 }
 
 func (s *signalState) handleTerminalSignal(exitCode int) {
+	//nolint:gosec // exitCode is a POSIX exit code constant (0..255)
 	s.caught.Store(int32(exitCode))
 
 	if s.sigCh != nil {
@@ -754,6 +775,71 @@ func ensureBuiltinsApplied(root *cobra.Command, cfg execConfig) {
 	}
 }
 
+type messageError string
+
+func (e messageError) Error() string { return string(e) }
+
+func handleClassifiedError(
+	errOut io.Writer,
+	root *cobra.Command,
+	failingCmd *cobra.Command,
+	err error,
+	jsonActive bool,
+	cfg execConfig,
+	classified ErrorInfo,
+) int {
+	if classified.AppName == "" {
+		classified.AppName = root.DisplayName()
+	}
+
+	if classified.Command == nil {
+		classified.Command = failingCmd
+	}
+
+	if classified.Err == nil {
+		classified.Err = err
+	}
+
+	classified.JSONMode = jsonActive
+
+	if classified.ExitCode == 0 {
+		classified.ExitCode = ExitError
+	}
+
+	if classified.Message == "" {
+		return classified.ExitCode
+	}
+
+	if classified.Code == "" {
+		if classified.ExitCode == ExitUsage {
+			classified.Code = CodeInvalidArgument
+		} else {
+			classified.Code = CodeInternalError
+		}
+	}
+
+	if classified.ExitCode == ExitUsage {
+		writeUsageError(
+			errOut,
+			classified.AppName,
+			failingCmd,
+			&UsageError{
+				Err:  messageError(classified.Message),
+				Code: classified.Code,
+				Hint: classified.Hint,
+			},
+			jsonActive,
+			cfg.errorFormatter,
+		)
+
+		return classified.ExitCode
+	}
+
+	writeDomainError(errOut, classified, cfg.errorFormatter)
+
+	return classified.ExitCode
+}
+
 func handleExecutionError(
 	ctx context.Context,
 	root *cobra.Command,
@@ -778,52 +864,7 @@ func handleExecutionError(
 
 	if cfg.errorClassifier != nil {
 		if classified, ok := cfg.errorClassifier(err, failingCmd); ok {
-			if classified.AppName == "" {
-				classified.AppName = root.DisplayName()
-			}
-
-			if classified.Command == nil {
-				classified.Command = failingCmd
-			}
-
-			if classified.Err == nil {
-				classified.Err = err
-			}
-
-			classified.JSONMode = jsonActive
-
-			if classified.ExitCode == 0 {
-				classified.ExitCode = ExitError
-			}
-
-			if classified.Message != "" {
-				if classified.Code == "" {
-					if classified.ExitCode == ExitUsage {
-						classified.Code = CodeInvalidArgument
-					} else {
-						classified.Code = CodeInternalError
-					}
-				}
-
-				if classified.ExitCode == ExitUsage {
-					writeUsageError(
-						errOut,
-						classified.AppName,
-						failingCmd,
-						&UsageError{
-							Err:  errors.New(classified.Message),
-							Code: classified.Code,
-							Hint: classified.Hint,
-						},
-						jsonActive,
-						cfg.errorFormatter,
-					)
-				} else {
-					writeDomainError(errOut, classified, cfg.errorFormatter)
-				}
-			}
-
-			return classified.ExitCode
+			return handleClassifiedError(errOut, root, failingCmd, err, jsonActive, cfg, classified)
 		}
 	}
 

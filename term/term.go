@@ -538,7 +538,7 @@ func normalizeReflectValue(rv reflect.Value) (reflect.Value, bool) {
 		}
 	}
 
-	switch rv.Kind() {
+	switch rv.Kind() { //nolint:exhaustive // only composite container kinds need recursive nil-slice normalization
 	case reflect.Interface:
 		if rv.IsNil() {
 			return rv, false
@@ -568,83 +568,95 @@ func normalizeReflectValue(rv reflect.Value) (reflect.Value, bool) {
 
 		return ptr, true
 	case reflect.Slice:
-		if rv.Type().Elem().Kind() == reflect.Uint8 {
-			return rv, false
-		}
-
-		if rv.IsNil() {
-			return reflect.MakeSlice(rv.Type(), 0, 0), true
-		}
-
-		changed := false
-		out := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
-
-		for i := range rv.Len() {
-			elem, c := normalizeReflectValue(rv.Index(i))
-			if c {
-				changed = true
-			}
-
-			out.Index(i).Set(elem)
-		}
-
-		if !changed {
-			return rv, false
-		}
-
-		return out, true
+		return normalizeReflectSlice(rv)
 	case reflect.Array:
 		return normalizeReflectArray(rv)
 	case reflect.Map:
-		if rv.IsNil() {
-			return rv, false
-		}
-
-		changed := false
-		out := reflect.MakeMapWithSize(rv.Type(), rv.Len())
-
-		iter := rv.MapRange()
-		for iter.Next() {
-			val, c := normalizeReflectValue(iter.Value())
-			if c {
-				changed = true
-			}
-
-			out.SetMapIndex(iter.Key(), val)
-		}
-
-		if !changed {
-			return rv, false
-		}
-
-		return out, true
+		return normalizeReflectMap(rv)
 	case reflect.Struct:
-		changed := false
-		out := reflect.New(rv.Type()).Elem()
-		out.Set(rv)
-
-		for i := range rv.NumField() {
-			field := out.Field(i)
-			if !field.CanSet() {
-				continue
-			}
-
-			val, c := normalizeReflectValue(field)
-			if c {
-				changed = true
-
-				field.Set(val)
-			}
-		}
-
-		if !changed {
-			return rv, false
-		}
-
-		return out, true
+		return normalizeReflectStruct(rv)
 	default:
 		return rv, false
 	}
+}
+
+func normalizeReflectSlice(rv reflect.Value) (reflect.Value, bool) {
+	if rv.Type().Elem().Kind() == reflect.Uint8 {
+		return rv, false
+	}
+
+	if rv.IsNil() {
+		return reflect.MakeSlice(rv.Type(), 0, 0), true
+	}
+
+	changed := false
+	out := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
+
+	for i := range rv.Len() {
+		elem, c := normalizeReflectValue(rv.Index(i))
+		if c {
+			changed = true
+		}
+
+		out.Index(i).Set(elem)
+	}
+
+	if !changed {
+		return rv, false
+	}
+
+	return out, true
+}
+
+func normalizeReflectMap(rv reflect.Value) (reflect.Value, bool) {
+	if rv.IsNil() {
+		return rv, false
+	}
+
+	changed := false
+	out := reflect.MakeMapWithSize(rv.Type(), rv.Len())
+
+	iter := rv.MapRange()
+	for iter.Next() {
+		val, c := normalizeReflectValue(iter.Value())
+		if c {
+			changed = true
+		}
+
+		out.SetMapIndex(iter.Key(), val)
+	}
+
+	if !changed {
+		return rv, false
+	}
+
+	return out, true
+}
+
+func normalizeReflectStruct(rv reflect.Value) (reflect.Value, bool) {
+	changed := false
+	out := reflect.New(rv.Type()).Elem()
+	out.Set(rv)
+
+	for i := range rv.NumField() {
+		field := out.Field(i)
+		if !field.CanSet() {
+			continue
+		}
+
+		val, c := normalizeReflectValue(field)
+		if c {
+			changed = true
+
+			field.Set(val)
+		}
+	}
+
+	if !changed {
+		return rv, false
+	}
+
+	return out, true
 }
 
 func normalizeReflectArray(rv reflect.Value) (reflect.Value, bool) {

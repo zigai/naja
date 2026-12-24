@@ -218,6 +218,14 @@ func (p *progressLine) stop() {
 	})
 }
 
+func nonNilContext(ctx context.Context) context.Context {
+	if ctx != nil {
+		return ctx
+	}
+
+	return context.Background()
+}
+
 func (p *progressLine) run(ctx context.Context, delay time.Duration) {
 	defer close(p.doneCh)
 
@@ -248,16 +256,7 @@ func (p *progressLine) run(ctx context.Context, delay time.Duration) {
 		}
 	}
 
-	var (
-		resizeCtx    context.Context
-		cancelResize context.CancelFunc
-	)
-
-	if ctx != nil {
-		resizeCtx, cancelResize = context.WithCancel(ctx)
-	} else {
-		resizeCtx, cancelResize = context.WithCancel(context.Background())
-	}
+	resizeCtx, cancelResize := context.WithCancel(nonNilContext(ctx))
 
 	defer cancelResize()
 
