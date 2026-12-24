@@ -624,16 +624,26 @@ func TestConflictingConfigFlagsExit2AndDoctorAutoSkip(t *testing.T) {
 	// --config + --no-config must exit 2 (UsageError), not 1.
 	conflictRes := clitest.Run(t.Context(), newRoot(), "run", "--config", cfgPath, "--no-config")
 	if conflictRes.ExitCode != naja.ExitUsage {
-		t.Fatalf("--config + --no-config exit = %d, want 2 (stderr=%q)", conflictRes.ExitCode, conflictRes.Stderr)
+		t.Fatalf(
+			"--config + --no-config exit = %d, want 2 (stderr=%q)",
+			conflictRes.ExitCode,
+			conflictRes.Stderr,
+		)
 	}
 
 	// doctor must auto-skip eager PersistentPreRunE load and render a full diagnostic report.
 	docRes := clitest.Run(t.Context(), newRoot(), "doctor", "--json")
 	if docRes.ExitCode != naja.ExitError {
-		t.Fatalf("doctor on broken config exit = %d, want 1 (stdout=%q stderr=%q)", docRes.ExitCode, docRes.Stdout, docRes.Stderr)
+		t.Fatalf(
+			"doctor on broken config exit = %d, want 1 (stdout=%q stderr=%q)",
+			docRes.ExitCode,
+			docRes.Stdout,
+			docRes.Stderr,
+		)
 	}
 
-	if !strings.Contains(docRes.Stdout, `"config.file"`) || !strings.Contains(docRes.Stdout, `"invalid"`) {
+	if !strings.Contains(docRes.Stdout, `"config.file"`) ||
+		!strings.Contains(docRes.Stdout, `"invalid"`) {
 		t.Fatalf("doctor stdout missing invalid config report:\n%s", docRes.Stdout)
 	}
 }

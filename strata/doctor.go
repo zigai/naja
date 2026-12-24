@@ -69,7 +69,8 @@ func DoctorForBinding[T any](b *Binding[T], opts DoctorOptions) DoctorSnapshot {
 			opts.EnvPrefix = strata.EnvPrefix(strataOpts...)
 		}
 
-		if cfgEnv := b.inner.ConfigEnvVar(); cfgEnv != "" && !slices.Contains(opts.ExtraEnv, cfgEnv) {
+		if cfgEnv := b.inner.ConfigEnvVar(); cfgEnv != "" &&
+			!slices.Contains(opts.ExtraEnv, cfgEnv) {
 			opts.ExtraEnv = append(slices.Clone(opts.ExtraEnv), cfgEnv)
 		}
 	}

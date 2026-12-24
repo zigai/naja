@@ -164,7 +164,8 @@ func startForegroundPager(
 	fallback := exec.CommandContext(
 		ctx,
 		args[0],
-		args[1:]...) //nolint:gosec // user-configured $PAGER
+		args[1:]...,
+	) //nolint:gosec // user-configured $PAGER
 	fallback.Stdout = unwrapStdFileWriter(stdout)
 	fallback.Stderr = unwrapStdFileWriter(stderr)
 	fallback.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

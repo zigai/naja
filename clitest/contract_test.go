@@ -510,7 +510,11 @@ func TestAssertContractNewInvariantsAndOptions(t *testing.T) {
 		ft := newSpyTB(t)
 		clitest.AssertContract(ft, newRoot)
 
-		for _, want := range []string{"forbidden boolean negation --no-json", "--plain", "secret via CLI flag --token"} {
+		for _, want := range []string{
+			"forbidden boolean negation --no-json",
+			"--plain",
+			"secret via CLI flag --token",
+		} {
 			if !ft.containsError(want) {
 				t.Errorf("expected failure containing %q, got:\n%s", want, ft.allErrors())
 			}

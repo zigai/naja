@@ -457,7 +457,8 @@ func checkVersionFlag(
 			newRoot(),
 			"",
 			append(slices.Clone(node.path), "-V"),
-			cfg.execOpts...)
+			cfg.execOpts...,
+		)
 		if resShort.ExitCode != naja.ExitOK || strings.TrimSpace(resShort.Stdout) == "" ||
 			resShort.Stderr != "" {
 			tb.Errorf(
@@ -474,7 +475,8 @@ func checkVersionFlag(
 			newRoot(),
 			"",
 			append(slices.Clone(node.path), "--version"),
-			cfg.execOpts...)
+			cfg.execOpts...,
+		)
 		if resLong.ExitCode != naja.ExitOK || strings.TrimSpace(resLong.Stdout) == "" ||
 			resLong.Stderr != "" {
 			tb.Errorf(

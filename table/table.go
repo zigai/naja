@@ -176,11 +176,25 @@ func (t *Table) renderPrettyTable(widths []int) string {
 		align := prettyAlign(col.Align)
 
 		cfg := prettytable.ColumnConfig{
-			Number:      i + 1,
-			Align:       align,
-			AlignHeader: align,
-			AlignFooter: align,
-			WidthMin:    widths[i],
+			Number:            i + 1,
+			Name:              "",
+			Align:             align,
+			AlignHeader:       align,
+			AlignFooter:       align,
+			AutoMerge:         false,
+			Colors:            nil,
+			ColorsHeader:      nil,
+			ColorsFooter:      nil,
+			Hidden:            false,
+			Transformer:       nil,
+			TransformerHeader: nil,
+			TransformerFooter: nil,
+			VAlign:            0,
+			VAlignHeader:      0,
+			VAlignFooter:      0,
+			WidthMin:          widths[i],
+			WidthMax:          0,
+			WidthMaxEnforcer:  nil,
 		}
 
 		switch {
