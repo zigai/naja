@@ -637,3 +637,36 @@ func TestConflictingConfigFlagsExit2AndDoctorAutoSkip(t *testing.T) {
 		t.Fatalf("doctor stdout missing invalid config report:\n%s", docRes.Stdout)
 	}
 }
+
+func TestRequireLoadOverridesDiagnosticAutoSkip(t *testing.T) {
+	t.Parallel()
+
+	cfgPath := filepath.Join(t.TempDir(), "broken.toml")
+	if err := os.WriteFile(cfgPath, []byte("not = [valid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var cfg appConfig
+
+	root := &cobra.Command{Use: "myapp"}
+	logsCmd := &cobra.Command{Use: "logs"}
+	serverCmd := &cobra.Command{
+		Use: "server",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return nil
+		},
+	}
+	logsCmd.AddCommand(serverCmd)
+	najastrata.RequireLoad(serverCmd)
+	root.AddCommand(logsCmd)
+
+	najastrata.Bind(root, &cfg,
+		strata.WithoutFileDiscovery(),
+		strata.WithFormats("toml"),
+	)
+
+	res := clitest.Run(t.Context(), root, "logs", "server", "--config", cfgPath)
+	if res.ExitCode == naja.ExitOK {
+		t.Fatalf("expected RequireLoad command to fail on broken config, got exit 0")
+	}
+}

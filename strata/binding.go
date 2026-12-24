@@ -25,6 +25,7 @@ import (
 
 const (
 	skipSelfLoadAnnotation   = "github.com/zigai/strata/skip-self-load"
+	requireLoadAnnotation    = "github.com/zigai/naja/strata/require-load"
 	valueShrinkPriority      = 2
 	sourceShrinkPriority     = 1
 	emptyShowTableMessage    = "No configuration settings."
@@ -120,6 +121,12 @@ func Wrap[T any](inner *stratacobra.Binding[T]) *Binding[T] {
 
 func isDiagnosticCommand(cmd *cobra.Command) bool {
 	for cur := cmd; cur != nil; cur = cur.Parent() {
+		if cur.Annotations[requireLoadAnnotation] == "true" {
+			return false
+		}
+	}
+
+	for cur := cmd; cur != nil; cur = cur.Parent() {
 		parent := cur.Parent()
 		if parent == nil || parent.HasParent() {
 			continue
@@ -153,6 +160,22 @@ func isGroupCommand(cmd *cobra.Command) bool {
 // SkipLoad marks commands whose execution must bypass configuration loading.
 func SkipLoad(cmds ...*cobra.Command) {
 	stratacobra.SkipLoad(cmds...)
+}
+
+// RequireLoad opts diagnostic commands (such as `logs server`) back into
+// automatic configuration loading instead of being auto-skipped by name.
+func RequireLoad(cmds ...*cobra.Command) {
+	for _, cmd := range cmds {
+		if cmd == nil {
+			continue
+		}
+
+		if cmd.Annotations == nil {
+			cmd.Annotations = make(map[string]string)
+		}
+
+		cmd.Annotations[requireLoadAnnotation] = "true"
+	}
 }
 
 // Inner returns the underlying [stratacobra.Binding].
