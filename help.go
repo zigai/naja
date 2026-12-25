@@ -25,6 +25,7 @@ const (
 	flagEnvAnnotationKey         = "naja.flag_env"
 	flagHideDefaultAnnotationKey = "naja.flag_hide_default"
 	flagDefaultTextAnnotationKey = "naja.flag_default_text"
+	cleanSignalExitAnnotationKey = "naja.clean_signal_exit"
 	defaultFlagGroupTitle        = "Flags"
 	minHelpWidth                 = 60
 	defaultHelpWidth             = 80

@@ -808,6 +808,43 @@ func TestExecuteSignalsGraceDoubleCtrlCSIGTERMPanicAndChildSIGPIPE(t *testing.T)
 	})
 
 	for _, tc := range []struct {
+		name string
+		mode string
+		sig  os.Signal
+		want int
+	}{
+		{name: "SIGINT", mode: "clean_signal_exit", sig: os.Interrupt, want: naja.ExitOK},
+		{name: "SIGTERM", mode: "clean_signal_exit", sig: syscall.SIGTERM, want: naja.ExitOK},
+		{
+			name: "sibling command",
+			mode: "clean_signal_exit_sibling",
+			sig:  os.Interrupt,
+			want: naja.ExitSIGINT,
+		},
+		{
+			name: "canceled error",
+			mode: "clean_signal_exit_canceled",
+			sig:  os.Interrupt,
+			want: naja.ExitSIGINT,
+		},
+	} {
+		t.Run("clean signal exit "+tc.name, func(t *testing.T) {
+			cmd, stdoutPipe, stderrBuf := runHelper(t, tc.mode)
+			_ = stdoutPipe.Close()
+
+			if err := cmd.Process.Signal(tc.sig); err != nil {
+				t.Fatalf("send %v: %v", tc.sig, err)
+			}
+
+			_ = cmd.Wait()
+
+			if got := cmd.ProcessState.ExitCode(); got != tc.want {
+				t.Fatalf("exit = %d, want %d (stderr=%q)", got, tc.want, stderrBuf.String())
+			}
+		})
+	}
+
+	for _, tc := range []struct {
 		mode string
 		want int
 	}{
@@ -927,6 +964,33 @@ func TestExecuteSignalHelper(t *testing.T) {
 				return nil
 			},
 		}
+	case "clean_signal_exit", "clean_signal_exit_sibling", "clean_signal_exit_canceled":
+		opts = append(opts, naja.WithSIGTERMExit143())
+		run := func(cmd *cobra.Command, _ []string) error {
+			_, _ = fmt.Fprintln(os.Stdout, "READY")
+
+			<-cmd.Context().Done()
+
+			if mode == "clean_signal_exit_canceled" {
+				return cmd.Context().Err()
+			}
+
+			return nil
+		}
+		daemon := &cobra.Command{Use: "daemon", RunE: run}
+		sibling := &cobra.Command{Use: "sibling", RunE: run}
+
+		naja.AllowCleanSignalExit(daemon)
+
+		root = &cobra.Command{Use: "app"}
+		root.AddCommand(daemon, sibling)
+
+		target := "daemon"
+		if mode == "clean_signal_exit_sibling" {
+			target = "sibling"
+		}
+
+		opts = append(opts, naja.WithArgs([]string{target}))
 	case "sigpipe_141", "sigpipe_zero":
 		if mode == "sigpipe_zero" {
 			opts = append(opts, naja.WithSIGPIPEPolicy(naja.SIGPIPEExitZero))

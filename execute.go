@@ -276,6 +276,12 @@ func WithSIGTERMExit143() ExecOption {
 	}
 }
 
+// AllowCleanSignalExit keeps exit code 0 when cmd returns nil after SIGINT, SIGTERM, or SIGHUP, for
+// daemons where a signal is the normal way to stop. It takes precedence over WithSIGTERMExit143.
+func AllowCleanSignalExit(cmd *cobra.Command) {
+	setAnnotation(cmd, cleanSignalExitAnnotationKey, "true")
+}
+
 // WithCleanup registers a callback run before ExecuteWithIO returns (including after panics),
 // useful for restoring terminal cursor visibility or cooked mode.
 func WithCleanup(fn func()) ExecOption {
@@ -468,14 +474,19 @@ func executeWithSignals(
 	runOpts = append(runOpts, opts...)
 	runOpts = append(runOpts, WithGuard(nil), WithCleanup(cleanupAll))
 
-	code := ExecuteWithIO(sigCtx, root, stdin, stdout, syncErr, runOpts...)
+	cmd, code := executeWithIO(sigCtx, root, stdin, stdout, syncErr, runOpts...)
 
 	stopSignals()
 
-	return resolveSignalExitCode(code, state, cfg)
+	return resolveSignalExitCode(cmd, code, state, cfg)
 }
 
-func resolveSignalExitCode(code int, state *signalState, cfg execConfig) int {
+func resolveSignalExitCode(
+	cmd *cobra.Command,
+	code int,
+	state *signalState,
+	cfg execConfig,
+) int {
 	if state.pipeCaught.Load() {
 		if cfg.sigpipePolicy == SIGPIPEExitZero {
 			return ExitOK
@@ -487,6 +498,10 @@ func resolveSignalExitCode(code int, state *signalState, cfg execConfig) int {
 	sigCode := int(state.caught.Load())
 	if sigCode == 0 {
 		return code
+	}
+
+	if code == ExitOK && cmd != nil && cmd.Annotations[cleanSignalExitAnnotationKey] == "true" {
+		return ExitOK
 	}
 
 	if sigCode == ExitSIGTERM {
@@ -646,8 +661,21 @@ func ExecuteWithIO(
 	stderr io.Writer,
 	opts ...ExecOption,
 ) int {
+	_, code := executeWithIO(ctx, root, stdin, stdout, stderr, opts...)
+
+	return code
+}
+
+func executeWithIO(
+	ctx context.Context,
+	root *cobra.Command,
+	stdin io.Reader,
+	stdout io.Writer,
+	stderr io.Writer,
+	opts ...ExecOption,
+) (*cobra.Command, int) {
 	if root == nil {
-		return ExitError
+		return nil, ExitError
 	}
 
 	var cfg execConfig
@@ -689,16 +717,16 @@ func ExecuteWithIO(
 	restoreVersion := maybeApplyJSONVersionTemplate(root, cfg)
 	defer restoreVersion()
 
-	failingCmd, err := root.ExecuteContextC(ctx)
+	cmd, err := root.ExecuteContextC(ctx)
+	if cmd == nil {
+		cmd = root
+	}
+
 	if err == nil {
-		return ExitOK
+		return cmd, ExitOK
 	}
 
-	if failingCmd == nil {
-		failingCmd = root
-	}
-
-	return handleExecutionError(ctx, root, failingCmd, err, cfg)
+	return cmd, handleExecutionError(ctx, root, cmd, err, cfg)
 }
 
 func ensureBuiltinsApplied(root *cobra.Command, cfg execConfig) {
