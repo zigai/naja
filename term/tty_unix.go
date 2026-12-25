@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
+
+	"golang.org/x/sys/unix"
 )
 
 // ErrNoControllingTTY indicates /dev/tty could not be opened for interactive terminal I/O.
@@ -34,6 +37,45 @@ func OpenTTY() (*os.File, error) {
 	}
 
 	return f, nil
+}
+
+// TIOCGPGRP fails for a terminal that does not control this process, and reports no process group
+// for a pty master without a session. Job control applies to neither.
+func inBackground(fd int) bool {
+	foreground, err := foregroundGroup(fd)
+	if err != nil || foreground <= 0 {
+		return false
+	}
+
+	own, err := unix.Getpgid(0)
+
+	return err == nil && own != foreground
+}
+
+// The kernel writes a 32-bit pid_t to the start of the int that IoctlGetInt returns, which is its
+// high half on 64-bit big-endian targets such as AIX.
+func foregroundGroup(fd int) (int, error) {
+	value, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+	if err != nil {
+		return 0, fmt.Errorf("get foreground process group: %w", err)
+	}
+
+	if value > math.MaxInt32 {
+		value >>= 32
+	}
+
+	return value, nil
+}
+
+// x/sys takes the ioctl request as int on AIX and Solaris and as uint elsewhere. AIX's TIOCSPGRP
+// has its high bit set, so it fits int only when converted at run time.
+func setForegroundGroup[R int | uint](
+	ioctl func(int, R, int) error,
+	fd int,
+	request uint64,
+	pgid int,
+) error {
+	return ioctl(fd, R(request), pgid)
 }
 
 // SplitIO resolves interactive TTY streams for hybrid CLI + TUI commands. When both stdin and

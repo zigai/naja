@@ -25,6 +25,10 @@ func OpenTTY() (*os.File, error) {
 	return nil, ErrNoControllingTTY
 }
 
+func inBackground(int) bool {
+	return false
+}
+
 // SplitIO resolves interactive TTY streams for hybrid CLI + TUI commands.
 func SplitIO(stdin io.Reader, stdout io.Writer) TTYIO {
 	in := stdin

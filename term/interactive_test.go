@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -819,4 +820,357 @@ func TestPageForegroundHelper(t *testing.T) {
 	if err := os.WriteFile(outFile, []byte(pgrpStatus+"\n"+restoreStatus+"\n"), 0o600); err != nil {
 		t.Fatalf("write helper result: %v", err)
 	}
+}
+
+func TestPagePTYJobControl(t *testing.T) {
+	t.Parallel()
+
+	ptmx, pts, cleanup := openTestPTY(t)
+	defer cleanup()
+
+	if err := unix.IoctlSetWinsize(
+		int(pts.Fd()),
+		unix.TIOCSWINSZ,
+		&unix.Winsize{Row: 5, Col: 80},
+	); err != nil {
+		t.Fatalf("TIOCSWINSZ error = %v", err)
+	}
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPageJobControlHelper$")
+	cmd.Stdin = pts
+	cmd.Stdout = pts
+	cmd.Stderr = pts
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+
+	cmd.Env = append(os.Environ(), "NAJA_PAGE_JOB_HELPER=foreground", "PAGER=true")
+
+	var output bytes.Buffer
+
+	drainDone := make(chan struct{})
+
+	go func() {
+		defer close(drainDone)
+
+		_, _ = io.Copy(&output, ptmx)
+	}()
+
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start helper: %v", err)
+	}
+
+	_ = pts.Close()
+
+	waitErr := cmd.Wait()
+
+	<-drainDone
+
+	if waitErr != nil {
+		t.Fatalf("helper failed: %v\n%s", waitErr, output.String())
+	}
+
+	// PAGER=true discards its input, so content reaches the terminal only when no pager ran.
+	if !strings.Contains(output.String(), "background line") {
+		t.Fatalf("background Page did not write content directly:\n%s", output.String())
+	}
+}
+
+func TestPageJobControlHelper(t *testing.T) {
+	role := os.Getenv("NAJA_PAGE_JOB_HELPER")
+	if role == "" {
+		return
+	}
+
+	content := strings.Repeat(role+" line\n", 10)
+
+	if role == "background" {
+		if err := Page(t.Context(), os.Stdout, os.Stderr, content); err != nil {
+			t.Fatalf("background Page error = %v", err)
+		}
+
+		return
+	}
+
+	fd := int(os.Stdout.Fd())
+	assertForeground := func(after string) {
+		t.Helper()
+
+		foreground, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+		if err != nil {
+			t.Fatalf("TIOCGPGRP error = %v", err)
+		}
+
+		if foreground != unix.Getpgrp() {
+			t.Fatalf("foreground group after %s = %d, want %d", after, foreground, unix.Getpgrp())
+		}
+	}
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPageJobControlHelper$")
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+
+	cmd.Env = append(os.Environ(), "NAJA_PAGE_JOB_HELPER=background")
+
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("background process: %v", err)
+	}
+
+	assertForeground("background Page")
+
+	// An executable that execve rejects fails only after the child has taken the foreground.
+	pager := filepath.Join(t.TempDir(), "pager")
+	if err := os.WriteFile(pager, []byte("not a program\n"), 0o700); err != nil {
+		t.Fatalf("write pager: %v", err)
+	}
+
+	t.Setenv("PAGER", pager)
+
+	if err := Page(t.Context(), os.Stdout, os.Stderr, content); err == nil {
+		t.Fatal("Page with an unrunnable pager succeeded")
+	}
+
+	assertForeground("failed pager start")
+}
+
+func TestGuardPTYJobControl(t *testing.T) {
+	t.Parallel()
+
+	ptmx, pts, cleanup := openTestPTY(t)
+	defer cleanup()
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestGuardJobControlHelper$")
+	cmd.Stdin = pts
+	cmd.Stdout = pts
+	cmd.Stderr = pts
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+
+	cmd.Env = append(os.Environ(), "NAJA_GUARD_HELPER=foreground")
+
+	var output bytes.Buffer
+
+	drainDone := make(chan struct{})
+
+	go func() {
+		defer close(drainDone)
+
+		_, _ = io.Copy(&output, ptmx)
+	}()
+
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start helper: %v", err)
+	}
+
+	_ = pts.Close()
+
+	waitErr := cmd.Wait()
+
+	<-drainDone
+
+	if waitErr != nil {
+		t.Fatalf("helper failed: %v\n%s", waitErr, output.String())
+	}
+}
+
+func TestGuardJobControlHelper(t *testing.T) {
+	switch os.Getenv("NAJA_GUARD_HELPER") {
+	case "background":
+		NewGuard(os.Stdout).Restore()
+		// The test runner's own report would stop a background process under tostop.
+		os.Exit(0)
+	case "foreground":
+	default:
+		return
+	}
+
+	fd := int(os.Stdout.Fd())
+
+	termios, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if err != nil {
+		t.Fatalf("TCGETS error = %v", err)
+	}
+
+	termios.Lflag |= unix.TOSTOP | unix.ECHO
+	if err := unix.IoctlSetTermios(fd, unix.TCSETS, termios); err != nil {
+		t.Fatalf("TCSETS error = %v", err)
+	}
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestGuardJobControlHelper$")
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+
+	cmd.Env = append(os.Environ(), "NAJA_GUARD_HELPER=background")
+
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start background process: %v", err)
+	}
+
+	var status syscall.WaitStatus
+	if _, err := syscall.Wait4(cmd.Process.Pid, &status, syscall.WUNTRACED, nil); err != nil {
+		t.Fatalf("wait4 error = %v", err)
+	}
+
+	if status.Stopped() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+
+		t.Fatalf("background Restore stopped the process: %v", status.StopSignal())
+	}
+
+	if status.ExitStatus() != 0 {
+		t.Fatalf("background process exit status = %d", status.ExitStatus())
+	}
+
+	guard := NewGuard(os.Stdout)
+
+	if _, err := xterm.MakeRaw(fd); err != nil {
+		t.Fatalf("MakeRaw error = %v", err)
+	}
+
+	guard.Restore()
+
+	restored, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+	if err != nil {
+		t.Fatalf("TCGETS(restored) error = %v", err)
+	}
+
+	if restored.Lflag&unix.ECHO == 0 {
+		t.Fatal("foreground Restore did not restore ECHO")
+	}
+}
+
+func TestPagePTYSuspend(t *testing.T) {
+	t.Parallel()
+
+	ptmx, pts, cleanup := openTestPTY(t)
+	defer cleanup()
+
+	if err := unix.IoctlSetWinsize(
+		int(pts.Fd()),
+		unix.TIOCSWINSZ,
+		&unix.Winsize{Row: 5, Col: 80},
+	); err != nil {
+		t.Fatalf("TIOCSWINSZ error = %v", err)
+	}
+
+	// A pager that is never resumed hangs the helper.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPageSuspendHelper$")
+	cmd.Stdin = pts
+	cmd.Stdout = pts
+	cmd.Stderr = pts
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+
+	cmd.Env = append(os.Environ(), "NAJA_PAGE_SUSPEND_HELPER=shell")
+
+	var output bytes.Buffer
+
+	drainDone := make(chan struct{})
+
+	go func() {
+		defer close(drainDone)
+
+		_, _ = io.Copy(&output, ptmx)
+	}()
+
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start helper: %v", err)
+	}
+
+	_ = pts.Close()
+
+	waitErr := cmd.Wait()
+
+	<-drainDone
+
+	if waitErr != nil {
+		t.Fatalf("helper failed: %v\n%s", waitErr, output.String())
+	}
+
+	if got := strings.Count(output.String(), "pager resumed"); got != 2 {
+		t.Fatalf("resumed pagers = %d, want 2:\n%s", got, output.String())
+	}
+}
+
+// The helper leads the terminal's session and then acts as a job control shell for a child.
+func TestPageSuspendHelper(t *testing.T) {
+	role := os.Getenv("NAJA_PAGE_SUSPEND_HELPER")
+	if role == "" {
+		return
+	}
+
+	// Stops its own group as Ctrl-Z does, then changes the terminal modes as less does on resume.
+	t.Setenv("PAGER", `sh -c 'kill -s TSTP 0; stty echo </dev/tty; echo pager resumed'`)
+
+	content := strings.Repeat("line\n", 10)
+
+	// A session leader's group cannot be suspended, so the pager must be resumed at once.
+	if err := Page(t.Context(), os.Stdout, os.Stderr, content); err != nil {
+		t.Fatalf("Page error = %v", err)
+	}
+
+	if role == "job" {
+		return
+	}
+
+	fd := int(os.Stdin.Fd())
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPageSuspendHelper$")
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Foreground: true, Ctty: fd}
+
+	cmd.Env = append(os.Environ(), "NAJA_PAGE_SUSPEND_HELPER=job")
+
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start job: %v", err)
+	}
+
+	signal.Ignore(syscall.SIGTTOU)
+
+	wait := func() syscall.WaitStatus {
+		var status syscall.WaitStatus
+		if _, err := syscall.Wait4(cmd.Process.Pid, &status, syscall.WUNTRACED, nil); err != nil {
+			t.Fatalf("wait4 error = %v", err)
+		}
+
+		return status
+	}
+	foreground := func(pgid int) {
+		if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPGRP, pgid); err != nil {
+			t.Fatalf("TIOCSPGRP error = %v", err)
+		}
+	}
+	resume := func() {
+		if err := unix.Kill(-cmd.Process.Pid, unix.SIGCONT); err != nil {
+			t.Fatalf("SIGCONT error = %v", err)
+		}
+	}
+
+	if status := wait(); !status.Stopped() {
+		t.Fatalf("job did not stop with its pager: status %#x", status)
+	}
+
+	// bg: the pager stops again on touching the terminal, and so must the job.
+	foreground(unix.Getpgrp())
+	resume()
+
+	if status := wait(); !status.Stopped() {
+		t.Fatalf("background job did not stop: status %#x", status)
+	}
+
+	// fg
+	foreground(cmd.Process.Pid)
+	resume()
+
+	if status := wait(); !status.Exited() || status.ExitStatus() != 0 {
+		t.Fatalf("resumed job status %#x", status)
+	}
+
+	foreground(unix.Getpgrp())
 }

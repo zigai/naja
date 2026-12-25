@@ -156,7 +156,8 @@ func (g *Guard) HasState() bool {
 }
 
 // Restore idempotently restores cooked terminal state, shows the cursor, exits alternate screen
-// mode, and flushes w if w supports Flush.
+// mode, and flushes w if w supports Flush. A terminal whose foreground process group is not this
+// process's is left unchanged.
 func (g *Guard) Restore() {
 	if g == nil {
 		return
@@ -171,14 +172,12 @@ func (g *Guard) Restore() {
 
 	g.restored = true
 
-	if g.hasState && g.state != nil {
+	// Changing a terminal from the background stops the process with SIGTTOU.
+	if g.hasState && g.state != nil && !inBackground(g.fd) {
 		_ = xterm.Restore(g.fd, g.state)
 	}
 
-	if g.w != nil && IsTerminal(g.w) {
-		_, _ = io.WriteString(g.w, restoreTerminalSeq)
-		flushWriter(g.w)
-	}
+	Restore(g.w)
 }
 
 // Resolve fills empty fields from [runtime/debug.ReadBuildInfo] when available.
@@ -290,16 +289,24 @@ func Width(w io.Writer, fallback int) int {
 	return fallback
 }
 
-// Restore writes cursor-show and alternate-screen-exit escape sequences to w when w is a TTY.
+// Restore writes cursor-show and alternate-screen-exit escape sequences to w when w is a TTY, then
+// flushes w if w supports Flush. The sequences are not written from a background process group.
 func Restore(w io.Writer) {
-	if IsTerminal(w) {
-		_, _ = io.WriteString(w, restoreTerminalSeq)
-		flushWriter(w)
+	fd, ok := lookupTerminalFD(w)
+	if !ok {
+		return
 	}
+
+	if !inBackground(fd) {
+		_, _ = io.WriteString(w, restoreTerminalSeq)
+	}
+
+	flushWriter(w)
 }
 
 // Page writes content directly to stdout unless stdout is a TTY and content exceeds the terminal
 // height, in which case it invokes $PAGER (split with shell quoting) or "less -FIRX" when unset.
+// A background process writes content directly.
 func Page(ctx context.Context, stdout io.Writer, stderr io.Writer, content string) error {
 	if !IsTerminal(stdout) {
 		return writeString(stdout, content)

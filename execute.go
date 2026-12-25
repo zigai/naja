@@ -16,7 +16,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	xterm "golang.org/x/term"
 
 	"github.com/zigai/naja/term"
 )
@@ -399,11 +398,11 @@ func executeWithSignals(
 	}
 
 	syncErr := &syncWriter{mu: sync.Mutex{}, w: errTarget}
-	fallbackFD, fallbackState, hasFallback := captureFallbackTerminalState(
-		cfg.guard,
-		stdin,
-		errTarget,
-	)
+
+	var fallbackGuard *term.Guard
+	if cfg.guard == nil {
+		fallbackGuard = captureFallbackGuard(stdin, errTarget)
+	}
 
 	var cleanupOnce sync.Once
 
@@ -413,8 +412,8 @@ func executeWithSignals(
 				syncErr.mu.Lock()
 				cfg.guard.Restore()
 				syncErr.mu.Unlock()
-			} else if hasFallback {
-				_ = xterm.Restore(fallbackFD, fallbackState)
+			} else {
+				fallbackGuard.Restore()
 			}
 
 			if cfg.cleanup != nil {
@@ -591,11 +590,13 @@ func (s *signalState) handleTerminalSignal(exitCode int) {
 	//nolint:gosec // exitCode is a POSIX exit code constant (0..255)
 	s.caught.Store(int32(exitCode))
 
+	// signal.Stop waits for the runtime's signal queue to drain, which would delay cancellation
+	// past a stop that follows the signal.
+	s.cancel()
+
 	if s.sigCh != nil {
 		signal.Stop(s.sigCh)
 	}
-
-	s.cancel()
 }
 
 func (s *signalState) startSIGINTGrace() *time.Timer {
@@ -626,64 +627,14 @@ func (s *signalState) forceExit() {
 	}
 }
 
-func captureFallbackTerminalState(
-	guard *term.Guard,
-	stdin io.Reader,
-	stderr io.Writer,
-) (int, *xterm.State, bool) {
-	if guard != nil {
-		return 0, nil, false
-	}
-
+func captureFallbackGuard(stdin io.Reader, stderr io.Writer) *term.Guard {
 	for _, candidate := range []any{stdin, stderr} {
-		fd, ok := unwrapTerminalFD(candidate)
-		if !ok {
-			continue
-		}
-
-		if st, err := xterm.GetState(fd); err == nil && st != nil {
-			return fd, st, true
+		if guard := term.NewGuardFor(candidate, nil); guard.HasState() {
+			return guard
 		}
 	}
 
-	return 0, nil, false
-}
-
-func unwrapTerminalFD(v any) (int, bool) {
-	const maxHops = 16
-
-	cur := v
-
-	for range maxHops {
-		if cur == nil {
-			return 0, false
-		}
-
-		if f, ok := cur.(interface{ Fd() uintptr }); ok && f != nil {
-			raw := f.Fd()
-			if raw == ^uintptr(0) {
-				return 0, false
-			}
-
-			fd := int(raw)
-			if !xterm.IsTerminal(fd) {
-				return 0, false
-			}
-
-			return fd, true
-		}
-
-		switch u := cur.(type) {
-		case interface{ Unwrap() io.Writer }:
-			cur = u.Unwrap()
-		case interface{ Unwrap() io.Reader }:
-			cur = u.Unwrap()
-		default:
-			return 0, false
-		}
-	}
-
-	return 0, false
+	return nil
 }
 
 // ExecuteWithIO runs root with explicit I/O streams and maps errors to process exit codes.
